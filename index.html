@@ -888,11 +888,119 @@ button {
   font-size: 17.5px;
   line-height: 1.85;
   color: var(--text-main);
-  margin-bottom: 18px;
   word-break: break-word;
 }
 .q-stem p { margin: 0 0 8px; }
 .q-stem p:last-child { margin-bottom: 0; }
+
+/* 题干直接圈画批注（兼容普通电容笔 / 手指 / 鼠标） */
+.stem-draw-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.stem-draw-left, .stem-draw-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stem-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.16s ease;
+}
+.stem-toggle-btn.active {
+  background: var(--berry);
+  border-color: var(--berry);
+  color: #FFF;
+  box-shadow: 0 2px 10px rgba(184, 59, 68, 0.28);
+}
+.stem-tool-btn {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.stem-tool-btn.active {
+  background: var(--pine-soft);
+  border-color: var(--pine);
+  color: var(--pine);
+}
+.stem-tool-btn.danger {
+  color: var(--berry);
+}
+.stem-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid var(--bg-surface);
+  background: var(--sw);
+  cursor: pointer;
+  box-shadow: 0 0 0 1px var(--border-strong);
+  padding: 0;
+}
+.stem-swatch.active {
+  box-shadow: 0 0 0 2.5px var(--text-main);
+  transform: scale(1.08);
+}
+.stem-mark-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.q-stem-stage {
+  position: relative;
+  padding: 10px 12px;
+  margin: 0 -12px 16px;
+  border-radius: 14px;
+  border: 1.5px solid transparent;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+.q-stem-stage.drawing-active {
+  border-color: var(--berry-border);
+  background: rgba(184, 59, 68, 0.035);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-theme="dark"] .q-stem-stage.drawing-active {
+  background: rgba(226, 109, 118, 0.07);
+}
+.stem-draw-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  pointer-events: none;
+  z-index: 4;
+}
+.q-stem-stage.drawing-active .stem-draw-canvas {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.q-stem-stage.marks-hidden .stem-draw-canvas {
+  opacity: 0;
+}
 
 /* 化学数据表 & 电子轨道框图 */
 .question-card table,
@@ -7274,6 +7382,8 @@ window.CHEM_KNOWLEDGE = {
       notes: {},           // { [qid]: "..." }
       handNotes: {},       // { [qid]: [ { m:'pen'|'eraser', c:'#1E2923', s:2.4, p:[[x,y],...] } ] }
       handNotePrefs: { tab: "hand", color: "#1E2923", sizeIdx: 0, bg: "lined", heightIdx: 0 },
+      stemMarks: {},       // { [qid]: [ { m:'pen'|'hl'|'eraser', c:'#D63B47', s:2.8, p:[[nx,ny],...] } ] } (归一化 0..1000 坐标)
+      stemDrawPrefs: { mode: "pen", color: "#D63B47", sizeIdx: 0, visible: true },
       streak: 0,
       bestStreak: 0,
       celebratedChapters: {},
@@ -7287,7 +7397,8 @@ window.CHEM_KNOWLEDGE = {
   function hasAnyNote(qid) {
     const hasTxt = !!(state.notes[qid] && state.notes[qid].trim());
     const hasHand = !!(state.handNotes && state.handNotes[qid] && state.handNotes[qid].length > 0);
-    return hasTxt || hasHand;
+    const hasStem = !!(state.stemMarks && state.stemMarks[qid] && state.stemMarks[qid].length > 0);
+    return hasTxt || hasHand || hasStem;
   }
 
   const storageHealth = {
@@ -7400,7 +7511,13 @@ window.CHEM_KNOWLEDGE = {
   }
 
   function buildCoreSnapshot(st) {
-    const core = Object.assign({}, st, { handNotes: {} });
+    let keepStem = st.stemMarks || {};
+    try {
+      if (JSON.stringify(keepStem).length > 600_000) keepStem = {};
+    } catch {
+      keepStem = {};
+    }
+    const core = Object.assign({}, st, { handNotes: {}, stemMarks: keepStem });
     return core;
   }
 
@@ -7426,6 +7543,9 @@ window.CHEM_KNOWLEDGE = {
     const base = coreTs >= legacyTs ? Object.assign(defaultState(), coreObj) : Object.assign(defaultState(), legacyObj);
     if ((!base.handNotes || !Object.keys(base.handNotes).length) && legacyObj.handNotes && Object.keys(legacyObj.handNotes).length) {
       base.handNotes = legacyObj.handNotes;
+    }
+    if ((!base.stemMarks || !Object.keys(base.stemMarks).length) && legacyObj.stemMarks && Object.keys(legacyObj.stemMarks).length) {
+      base.stemMarks = legacyObj.stemMarks;
     }
     return base;
   }
@@ -7505,7 +7625,7 @@ window.CHEM_KNOWLEDGE = {
       updateSaveBadge("saving");
     }
 
-    // 3) 完整状态（含大容量 Apple Pencil 手写笔记）串行写入 IndexedDB
+    // 3) 完整状态（含大容量手写笔记与题干圈画）串行写入 IndexedDB
     let snapshot = null;
     try {
       snapshot = JSON.parse(JSON.stringify(state));
@@ -7533,10 +7653,12 @@ window.CHEM_KNOWLEDGE = {
   let activeNoteFlush = null;
   let activeExamInputFlush = null;
   let activeHandStrokeFlush = null;
+  let activeStemStrokeFlush = null;
   function flushPendingInputs() {
     if (typeof activeNoteFlush === "function") activeNoteFlush();
     if (typeof activeExamInputFlush === "function") activeExamInputFlush();
     if (typeof activeHandStrokeFlush === "function") activeHandStrokeFlush();
+    if (typeof activeStemStrokeFlush === "function") activeStemStrokeFlush();
   }
 
   // 运行时 UI 状态
@@ -7555,6 +7677,7 @@ window.CHEM_KNOWLEDGE = {
     revealedSop: false,
     sessionAnswered: {},       // 本轮选择/判断作答记录 { [qid]: chosenKey }
     redoOverride: {},          // 用户点击「重做本题」后的临时覆盖 { [qid]: true }
+    stemDrawActive: false,     // 是否开启题干圈画模式（跨题保持，普通电容笔直接写）
     activeTool: null,          // null | 'sop' | 'constants' | 'calc'
     scratchOpen: false,
     handNoteFullscreen: false,
@@ -8354,8 +8477,42 @@ window.CHEM_KNOWLEDGE = {
     const hnHeights = [250, 380, 520];
     const hnBgLabels = { lined: "📃 横线", dot: "⠿ 点阵", plain: "⬜ 白纸" };
 
+    const stemStrokes = (state.stemMarks && state.stemMarks[qid]) || [];
+    const sdPrefs = Object.assign(
+      { mode: "pen", color: "#D63B47", sizeIdx: 0, visible: true },
+      state.stemDrawPrefs || {}
+    );
+    state.stemDrawPrefs = sdPrefs;
+    const sdSizeLabels = ["细", "粗"];
+
     activeNoteFlush = null;
     activeHandStrokeFlush = null;
+    activeStemStrokeFlush = null;
+    if (activeStemResizeObserver) {
+      activeStemResizeObserver.disconnect();
+      activeStemResizeObserver = null;
+    }
+
+    const stemToolsHtml = ui.stemDrawActive
+      ? `<div class="stem-draw-tools">
+           <button class="stem-swatch ${sdPrefs.color === "#D63B47" ? "active" : ""}" data-sd-color="#D63B47" style="--sw:#D63B47" title="批注红"></button>
+           <button class="stem-swatch ${sdPrefs.color === "#F5B700" ? "active" : ""}" data-sd-color="#F5B700" style="--sw:#F5B700" title="荧光黄"></button>
+           <button class="stem-swatch ${sdPrefs.color === "#2563EB" ? "active" : ""}" data-sd-color="#2563EB" style="--sw:#2563EB" title="墨蓝"></button>
+           <button class="stem-swatch ${sdPrefs.color === "#2D6A4F" ? "active" : ""}" data-sd-color="#2D6A4F" style="--sw:#2D6A4F" title="松柏绿"></button>
+           <button id="btnSdPen" class="stem-tool-btn ${sdPrefs.mode === "pen" ? "active" : ""}" type="button">✒️ 笔</button>
+           <button id="btnSdHl" class="stem-tool-btn ${sdPrefs.mode === "hl" ? "active" : ""}" type="button">🖍️ 荧光</button>
+           <button id="btnSdEraser" class="stem-tool-btn ${sdPrefs.mode === "eraser" ? "active" : ""}" type="button">🧽 擦</button>
+           <button id="btnSdSize" class="stem-tool-btn" type="button">${sdSizeLabels[sdPrefs.sizeIdx] || "细"}</button>
+           <button id="btnSdUndo" class="stem-tool-btn" type="button">↩️ 撤销</button>
+           <button id="btnSdClear" class="stem-tool-btn danger" type="button">🗑️ 清空</button>
+           <button id="btnSdVisible" class="stem-tool-btn" type="button">${sdPrefs.visible === false ? "👁️ 显示" : "🙈 隐藏"}</button>
+         </div>`
+      : stemStrokes.length
+        ? `<div class="stem-draw-tools">
+             <button id="btnSdVisible" class="stem-tool-btn" type="button">${sdPrefs.visible === false ? "👁️ 显示批注" : "🙈 暂隐批注"}</button>
+             <button id="btnSdClear" class="stem-tool-btn danger" type="button">🗑️ 清空</button>
+           </div>`
+        : `<span class="stem-mark-hint">点左侧开关可用普通电容笔直接在题干圈画并自动保存</span>`;
 
     card.innerHTML = `
       ${CARD_HOLLY_SVG}
@@ -8368,7 +8525,18 @@ window.CHEM_KNOWLEDGE = {
         </div>
         <span style="font-size:12.5px;color:var(--text-muted);font-weight:700;">#${q.id}</span>
       </div>
-      <div class="q-stem">${renderRichText(q.question).replace(/\n/g, "<br>")}</div>
+      <div class="stem-draw-bar">
+        <div class="stem-draw-left">
+          <button id="btnStemDrawToggle" class="stem-toggle-btn ${ui.stemDrawActive ? "active" : ""}" type="button">
+            ${ui.stemDrawActive ? "🖍️ 圈画中 · 点此关闭" : "🖍️ 题干圈画"}<span id="stemCountTag">${stemStrokes.length ? ` (${stemStrokes.length}笔)` : ""}</span>
+          </button>
+        </div>
+        ${stemToolsHtml}
+      </div>
+      <div id="stemStage" class="q-stem-stage ${ui.stemDrawActive ? "drawing-active" : ""} ${sdPrefs.visible === false ? "marks-hidden" : ""}">
+        <div class="q-stem">${renderRichText(q.question).replace(/\n/g, "<br>")}</div>
+        <canvas id="stemDrawCanvas" class="stem-draw-canvas"></canvas>
+      </div>
       ${interactionHtml}
       ${ansHtml}
       <div class="note-section">
@@ -8416,6 +8584,9 @@ window.CHEM_KNOWLEDGE = {
           <textarea id="qNoteInput" class="note-textarea" placeholder="记录本题公式坑、个人理解或易错点…">${noteText.replace(/</g, "&lt;")}</textarea>
         </div>
       </div>`;
+
+    // 初始化题干直接圈画批注层
+    initStemAnnotation(qid);
 
     // 绑定「重做本题」按钮
     const redoBtn = document.getElementById("btnRedoQuestion");
@@ -8520,7 +8691,7 @@ window.CHEM_KNOWLEDGE = {
     });
     noteEl.addEventListener("blur", () => commitTextNote(true));
 
-    // 初始化本题专属 Apple Pencil 手写笔记画板
+    // 初始化本题专属手写笔记画板
     if (hnPrefs.tab === "hand") {
       initInlineHandNote(qid, hnSizes, hnSizeLabels, hnHeights, hnBgLabels);
     }
@@ -8530,7 +8701,263 @@ window.CHEM_KNOWLEDGE = {
   }
 
   // ------------------------------------------------------------------------
-  // 5b. 单题 Apple Pencil 手写笔记画板（矢量笔画存储，横竖屏/全屏等比无损缩放）
+  // 5a. 题干直接圈画批注层（兼容普通电容笔 / 手指 / 鼠标，归一化矢量持久化）
+  // ------------------------------------------------------------------------
+  let activeStemRedraw = null;
+  let activeStemResizeObserver = null;
+
+  function drawStemStroke(ctx, st, cw, ch) {
+    const pts = st.p;
+    if (!pts || !pts.length || !cw || !ch) return;
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const px = (n) => (n / 1000) * cw;
+    const py = (n) => (n / 1000) * ch;
+    const baseW = st.s || 2.8;
+
+    if (st.m === "eraser") {
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.strokeStyle = "rgba(0,0,0,1)";
+      ctx.lineWidth = baseW * 5.8;
+    } else if (st.m === "hl") {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = state.theme === "dark" ? 0.34 : 0.36;
+      ctx.strokeStyle = st.c || "#F5B700";
+      ctx.lineWidth = baseW * 4.6;
+    } else {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.strokeStyle = effectiveStrokeColor(st.c || "#D63B47");
+      ctx.lineWidth = baseW;
+    }
+
+    if (pts.length === 1) {
+      ctx.fillStyle = st.m === "eraser" ? "rgba(0,0,0,1)" : (st.m === "hl" ? (st.c || "#F5B700") : effectiveStrokeColor(st.c || "#D63B47"));
+      ctx.beginPath();
+      const rad = st.m === "eraser" ? baseW * 2.9 : st.m === "hl" ? baseW * 2.3 : Math.max(baseW * 0.62, 1.8);
+      ctx.arc(px(pts[0][0]), py(pts[0][1]), rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(px(pts[0][0]), py(pts[0][1]));
+    for (let i = 1; i < pts.length - 1; i++) {
+      const x1 = px(pts[i][0]), y1 = py(pts[i][1]);
+      const x2 = px(pts[i + 1][0]), y2 = py(pts[i + 1][1]);
+      ctx.quadraticCurveTo(x1, y1, (x1 + x2) / 2, (y1 + y2) / 2);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(px(last[0]), py(last[1]));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function initStemAnnotation(qid) {
+    const stage = document.getElementById("stemStage");
+    const canvas = document.getElementById("stemDrawCanvas");
+    const toggleBtn = document.getElementById("btnStemDrawToggle");
+    if (!stage || !canvas || !toggleBtn) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!state.stemMarks) state.stemMarks = {};
+    const prefs = state.stemDrawPrefs;
+    const sdSizes = [2.8, 4.8];
+    const sdSizeLabels = ["细", "粗"];
+    let strokes = state.stemMarks[qid] ? state.stemMarks[qid].slice() : [];
+    let drawing = false;
+    let curStroke = null;
+    let cw = 1;
+    let ch = 1;
+
+    function updateCountTag() {
+      const tag = document.getElementById("stemCountTag");
+      if (tag) tag.textContent = strokes.length ? ` (${strokes.length}笔)` : "";
+    }
+
+    function persistStemMarks() {
+      if (strokes.length) state.stemMarks[qid] = strokes;
+      else delete state.stemMarks[qid];
+      saveState();
+      updateCountTag();
+    }
+
+    function redrawAll() {
+      ctx.clearRect(0, 0, cw, ch);
+      for (const st of strokes) drawStemStroke(ctx, st, cw, ch);
+      if (curStroke && curStroke.p.length) drawStemStroke(ctx, curStroke, cw, ch);
+    }
+
+    function resizeAndRedraw() {
+      const rect = stage.getBoundingClientRect();
+      cw = Math.max(80, rect.width);
+      ch = Math.max(40, rect.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      canvas.width = Math.floor(cw * dpr);
+      canvas.height = Math.floor(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      redrawAll();
+    }
+
+    activeStemRedraw = resizeAndRedraw;
+    requestAnimationFrame(resizeAndRedraw);
+    if (typeof ResizeObserver === "function") {
+      activeStemResizeObserver = new ResizeObserver(() => resizeAndRedraw());
+      activeStemResizeObserver.observe(stage);
+    }
+
+    function toNorm(e) {
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      const nx = Math.min(1000, Math.max(0, ((e.clientX - rect.left) / w) * 1000));
+      const ny = Math.min(1000, Math.max(0, ((e.clientY - rect.top) / h) * 1000));
+      return [Math.round(nx * 10) / 10, Math.round(ny * 10) / 10];
+    }
+
+    function endStemStroke() {
+      if (!drawing) return;
+      drawing = false;
+      if (curStroke && curStroke.p.length) {
+        strokes.push(curStroke);
+        if (strokes.length > 150) strokes.shift();
+        curStroke = null;
+        persistStemMarks();
+        redrawAll();
+      } else {
+        curStroke = null;
+      }
+    }
+    activeStemStrokeFlush = endStemStroke;
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!ui.stemDrawActive) return;
+      if (e.isPrimary === false) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (prefs.visible === false) {
+        prefs.visible = true;
+        stage.classList.remove("marks-hidden");
+        saveState({ silent: true });
+      }
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+      drawing = true;
+      const pt = toNorm(e);
+      curStroke = {
+        m: prefs.mode || "pen",
+        c: prefs.color || "#D63B47",
+        s: sdSizes[prefs.sizeIdx] || 2.8,
+        p: [pt],
+      };
+      redrawAll();
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drawing || !curStroke) return;
+      if (e.isPrimary === false) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const pt = toNorm(e);
+      const pts = curStroke.p;
+      const last = pts[pts.length - 1];
+      const dx = ((pt[0] - last[0]) / 1000) * cw;
+      const dy = ((pt[1] - last[1]) / 1000) * ch;
+      if (dx * dx + dy * dy < 2.2) return;
+      pts.push(pt);
+      redrawAll();
+    });
+
+    canvas.addEventListener("pointerup", endStemStroke);
+    canvas.addEventListener("pointercancel", endStemStroke);
+    // 兼容普通电容笔（iPad Safari 触发 touch 事件）：单指/电容笔圈画时阻止滚动、长按选字与放大镜
+    canvas.addEventListener("touchstart", (e) => {
+      if (ui.stemDrawActive && e.touches.length === 1) e.preventDefault();
+    }, { passive: false });
+    canvas.addEventListener("touchmove", (e) => {
+      if (ui.stemDrawActive && e.touches.length === 1) e.preventDefault();
+    }, { passive: false });
+    canvas.addEventListener("touchend", (e) => {
+      if (ui.stemDrawActive) e.preventDefault();
+    }, { passive: false });
+    canvas.addEventListener("contextmenu", (e) => {
+      if (ui.stemDrawActive) e.preventDefault();
+    });
+
+    // 工具栏交互
+    toggleBtn.onclick = () => {
+      endStemStroke();
+      ui.stemDrawActive = !ui.stemDrawActive;
+      if (ui.stemDrawActive && prefs.visible === false) {
+        prefs.visible = true;
+        saveState({ silent: true });
+      }
+      renderCurrentQuestion();
+    };
+
+    const cardEl = document.getElementById("questionCard");
+    cardEl.querySelectorAll("[data-sd-color]").forEach((btn) => {
+      btn.onclick = () => {
+        prefs.color = btn.dataset.sdColor;
+        // 选荧光黄时自动切荧光笔，选红/蓝/绿且当前是橡皮时切回笔
+        if (prefs.color === "#F5B700") prefs.mode = "hl";
+        else if (prefs.mode === "eraser" || prefs.mode === "hl") prefs.mode = "pen";
+        saveState({ silent: true });
+        renderCurrentQuestion();
+      };
+    });
+
+    const btnPen = document.getElementById("btnSdPen");
+    if (btnPen) btnPen.onclick = () => {
+      prefs.mode = "pen";
+      if (prefs.color === "#F5B700") prefs.color = "#D63B47";
+      saveState({ silent: true });
+      renderCurrentQuestion();
+    };
+    const btnHl = document.getElementById("btnSdHl");
+    if (btnHl) btnHl.onclick = () => {
+      prefs.mode = "hl";
+      prefs.color = "#F5B700";
+      saveState({ silent: true });
+      renderCurrentQuestion();
+    };
+    const btnEraser = document.getElementById("btnSdEraser");
+    if (btnEraser) btnEraser.onclick = () => {
+      prefs.mode = "eraser";
+      saveState({ silent: true });
+      renderCurrentQuestion();
+    };
+    const btnSize = document.getElementById("btnSdSize");
+    if (btnSize) btnSize.onclick = (e) => {
+      prefs.sizeIdx = (prefs.sizeIdx + 1) % sdSizes.length;
+      saveState({ silent: true });
+      e.currentTarget.textContent = sdSizeLabels[prefs.sizeIdx];
+    };
+    const btnUndo = document.getElementById("btnSdUndo");
+    if (btnUndo) btnUndo.onclick = () => {
+      if (!strokes.length) return;
+      strokes.pop();
+      persistStemMarks();
+      redrawAll();
+    };
+    const btnClear = document.getElementById("btnSdClear");
+    if (btnClear) btnClear.onclick = () => {
+      if (!strokes.length) return;
+      if (!confirm("确定清空本题题干上的所有圈画吗？")) return;
+      strokes = [];
+      persistStemMarks();
+      renderCurrentQuestion();
+    };
+    const btnVis = document.getElementById("btnSdVisible");
+    if (btnVis) btnVis.onclick = () => {
+      prefs.visible = prefs.visible === false ? true : false;
+      saveState({ silent: true });
+      renderCurrentQuestion();
+    };
+  }
+
+  // ------------------------------------------------------------------------
+  // 5b. 单题手写笔记画板（矢量笔画存储，横竖屏/全屏等比无损缩放）
   // ------------------------------------------------------------------------
   const HN_LOGICAL_W = 800;
   let activeHandNoteRedraw = null;
@@ -10410,13 +10837,13 @@ window.CHEM_KNOWLEDGE = {
     document.getElementById("qNavModal").classList.remove("hidden");
   };
 
-  // iPad 左右滑动切题（打开草稿纸或触摸输入框/表格时自动禁用）
+  // iPad 左右滑动切题（打开草稿纸、题干圈画或触摸输入框/表格时自动禁用）
   (function bindSwipeNavigation() {
     const area = document.getElementById("questionCardWrap");
     let sx = 0, sy = 0, active = false;
     area.addEventListener("touchstart", (e) => {
       if (ui.scratchOpen || ui.handNoteFullscreen || e.touches.length !== 1) return;
-      if (e.target.closest("textarea, input, table, .hand-note-box")) return;
+      if (e.target.closest("textarea, input, table, .hand-note-box, .stem-draw-bar, .q-stem-stage.drawing-active")) return;
       sx = e.touches[0].clientX;
       sy = e.touches[0].clientY;
       active = true;
@@ -10488,6 +10915,7 @@ window.CHEM_KNOWLEDGE = {
     applyThemeUI();
     if (ui.scratchOpen) redrawAllStrokes();
     if (activeHandNoteRedraw) activeHandNoteRedraw();
+    if (activeStemRedraw) activeStemRedraw();
   }
   function toggleSnow() {
     state.snow = !state.snow;
@@ -10505,6 +10933,7 @@ window.CHEM_KNOWLEDGE = {
     const doneCnt = Object.keys(state.progress || {}).length;
     const wrongCnt = Object.values(state.progress || {}).filter((r) => r && r.status === "wrong").length;
     const handCnt = Object.keys(state.handNotes || {}).filter((k) => state.handNotes[k]?.length).length;
+    const stemCnt = Object.keys(state.stemMarks || {}).filter((k) => state.stemMarks[k]?.length).length;
     const txtCnt = Object.keys(state.notes || {}).filter((k) => state.notes[k]?.trim()).length;
     let approxKB = 0;
     try {
@@ -10529,7 +10958,7 @@ window.CHEM_KNOWLEDGE = {
     box.innerHTML = `
       <div class="diag-row"><span>IndexedDB 大容量存储</span>${idbBadge}</div>
       <div class="diag-row"><span>localStorage 轻量镜像</span>${lsBadge}</div>
-      <div class="diag-row"><span>已存记录统计</span><strong>已做 ${doneCnt} 题 · 错题 ${wrongCnt} · 笔记 ${txtCnt + handCnt}</strong></div>
+      <div class="diag-row"><span>已存记录统计</span><strong>已做 ${doneCnt} 题 · 错题 ${wrongCnt} · 圈画 ${stemCnt} · 笔记 ${txtCnt + handCnt}</strong></div>
       <div class="diag-row"><span>当前数据体积 / 最近保存</span><span>约 ${approxKB} KB · ${lastTime}</span></div>
       ${restricted ? `<div style="color:var(--berry);font-weight:700;margin-top:2px;">⚠️ 当前环境禁止持久化存储，退出后记录会丢失，请立即使用下方导出或复制备份！</div>` : ""}
     `;
@@ -10724,6 +11153,7 @@ window.CHEM_KNOWLEDGE = {
     if (state.snow) resizeSnow();
     if (ui.scratchOpen) resizeScratchCanvas();
     if (activeHandNoteRedraw) activeHandNoteRedraw();
+    if (activeStemRedraw) activeStemRedraw();
   });
 
   // 退出页面、切换后台或刷新前强制落盘所有未保存的笔记、手写笔画、题号与模拟考进度
@@ -10741,7 +11171,7 @@ window.CHEM_KNOWLEDGE = {
   window.addEventListener("beforeunload", persistBeforeExit);
 
   // ------------------------------------------------------------------------
-  // 12. 应用初始化（同步秒开 + IndexedDB 异步补全大容量手写笔记与断点恢复）
+  // 12. 应用初始化（同步秒开 + IndexedDB 异步补全大容量手写笔记/题干圈画与断点恢复）
   // ------------------------------------------------------------------------
   function applyLoadedStateToUI(showRestoreNotice = false) {
     applyThemeUI();
@@ -10775,39 +11205,66 @@ window.CHEM_KNOWLEDGE = {
     }).catch(() => {});
   }
 
-  const syncHadProgress = Object.keys(state.progress || {}).length > 0 || !!state.activeExam;
+  const syncHadProgress =
+    Object.keys(state.progress || {}).length > 0 ||
+    Object.keys(state.stemMarks || {}).length > 0 ||
+    !!state.activeExam;
   applyLoadedStateToUI(syncHadProgress);
   updateSaveBadge("ok");
 
-  // 异步从 IndexedDB 加载完整记录（含超出 localStorage 5MB 上限的手写笔记）
+  // 异步从 IndexedDB 加载完整记录（含超出 localStorage 5MB 上限的手写笔记与题干圈画）
   idbGet(IDB_STATE_KEY).then((idbData) => {
     if (idbData && typeof idbData === "object") {
       const idbTs = Number(idbData.updatedAt || 0);
       const curTs = Number(state.updatedAt || 0);
       if (localMutationCount === 0) {
-        if (idbTs > curTs || (!syncHadProgress && Object.keys(idbData.progress || {}).length > 0)) {
+        if (idbTs > curTs || (!syncHadProgress && (Object.keys(idbData.progress || {}).length > 0 || Object.keys(idbData.stemMarks || {}).length > 0))) {
           state = Object.assign(defaultState(), idbData);
           storageHealth.lastSavedAt = Math.max(storageHealth.lastSavedAt, idbTs);
           applyLoadedStateToUI(!syncHadProgress);
-        } else if (idbData.handNotes && Object.keys(idbData.handNotes).length) {
-          // 补回 localStorage 核心镜像中省略的大容量手写笔记
-          let mergedHand = false;
-          for (const [k, v] of Object.entries(idbData.handNotes)) {
-            if ((!state.handNotes[k] || !state.handNotes[k].length) && Array.isArray(v) && v.length) {
-              state.handNotes[k] = v;
-              mergedHand = true;
+        } else {
+          // 补回 localStorage 核心镜像中省略的大容量手写笔记与题干圈画
+          let mergedExtra = false;
+          if (idbData.handNotes && Object.keys(idbData.handNotes).length) {
+            for (const [k, v] of Object.entries(idbData.handNotes)) {
+              if ((!state.handNotes[k] || !state.handNotes[k].length) && Array.isArray(v) && v.length) {
+                state.handNotes[k] = v;
+                mergedExtra = true;
+              }
             }
           }
-          if (mergedHand && ui.view === "study") renderCurrentQuestion();
+          if (idbData.stemMarks && Object.keys(idbData.stemMarks).length) {
+            if (!state.stemMarks) state.stemMarks = {};
+            for (const [k, v] of Object.entries(idbData.stemMarks)) {
+              if ((!state.stemMarks[k] || !state.stemMarks[k].length) && Array.isArray(v) && v.length) {
+                state.stemMarks[k] = v;
+                mergedExtra = true;
+              }
+            }
+          }
+          if (mergedExtra && ui.view === "study") renderCurrentQuestion();
         }
-      } else if (idbData.handNotes && Object.keys(idbData.handNotes).length) {
-        // 用户在首帧已产生操作，仅安全补回未改动题目的手写笔记
-        for (const [k, v] of Object.entries(idbData.handNotes)) {
-          if (!state.handNotes[k] && Array.isArray(v) && v.length) {
-            state.handNotes[k] = v;
+      } else {
+        // 用户在首帧已产生操作，仅安全补回未改动题目的手写笔记与题干圈画
+        let backfilled = false;
+        if (idbData.handNotes && Object.keys(idbData.handNotes).length) {
+          for (const [k, v] of Object.entries(idbData.handNotes)) {
+            if (!state.handNotes[k] && Array.isArray(v) && v.length) {
+              state.handNotes[k] = v;
+              backfilled = true;
+            }
           }
         }
-        saveState({ silent: true, skipMutationMark: true });
+        if (idbData.stemMarks && Object.keys(idbData.stemMarks).length) {
+          if (!state.stemMarks) state.stemMarks = {};
+          for (const [k, v] of Object.entries(idbData.stemMarks)) {
+            if (!state.stemMarks[k] && Array.isArray(v) && v.length) {
+              state.stemMarks[k] = v;
+              backfilled = true;
+            }
+          }
+        }
+        if (backfilled) saveState({ silent: true, skipMutationMark: true });
       }
     } else if (syncHadProgress && storageHealth.idbAvailable) {
       // 首次从旧版 localStorage 升级：自动迁移一份完整数据到 IndexedDB

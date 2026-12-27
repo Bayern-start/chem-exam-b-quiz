@@ -2037,24 +2037,28 @@ mark.kb-hl.current {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(251, 248, 243, 0.28);
+  background-color: rgba(251, 248, 243, 0.34);
+  background-image: radial-gradient(rgba(45, 106, 79, 0.14) 1px, transparent 1px);
+  background-size: 24px 24px;
   backdrop-filter: blur(0.6px);
   display: flex;
   flex-direction: column;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 [data-theme="dark"] .scratch-overlay {
-  background: rgba(17, 24, 21, 0.34);
+  background-color: rgba(17, 24, 21, 0.40);
+  background-image: radial-gradient(rgba(180, 215, 195, 0.12) 1px, transparent 1px);
 }
 .scratch-overlay.solid-bg {
-  background: #FFFDF8;
-  background-image: radial-gradient(rgba(45, 106, 79, 0.16) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background-color: #FFFDF8;
+  background-image: radial-gradient(rgba(45, 106, 79, 0.20) 1.1px, transparent 1.1px);
+  backdrop-filter: none;
 }
 [data-theme="dark"] .scratch-overlay.solid-bg {
-  background: #151F1B;
-  background-image: radial-gradient(rgba(180, 215, 195, 0.14) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background-color: #151F1B;
+  background-image: radial-gradient(rgba(180, 215, 195, 0.16) 1.1px, transparent 1.1px);
 }
 
 .scratch-toolbar {
@@ -2122,6 +2126,66 @@ mark.kb-hl.current {
   display: block;
   touch-action: none;
   cursor: crosshair;
+}
+#scratchCanvas.pan-mode {
+  cursor: grab;
+}
+#scratchCanvas.pan-mode.panning {
+  cursor: grabbing;
+}
+
+.scratch-hud {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  flex-wrap: wrap;
+  max-width: calc(100vw - 28px);
+}
+.scratch-hud-btn {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.scratch-hud-btn:active { transform: scale(0.96); }
+.scratch-hud-zoom {
+  min-width: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.scratch-pan-hint {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 62;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+@media (max-width: 680px) {
+  .scratch-pan-hint { display: none; }
 }
 
 /* ==========================================================================
@@ -2730,7 +2794,7 @@ mark.kb-hl.current {
     <div id="toolDrawerBody" class="tool-drawer-body"></div>
   </aside>
 
-  <!-- ================= 悬浮手写草稿纸（Apple Pencil 优先） ================= -->
+  <!-- ================= 悬浮无限手写草稿纸（支持拖动、缩放与普通电容笔） ================= -->
   <div id="scratchOverlay" class="scratch-overlay hidden" aria-hidden="true">
     <div class="scratch-toolbar">
       <div class="scratch-group">
@@ -2743,6 +2807,7 @@ mark.kb-hl.current {
         <button class="scratch-tool-btn active" id="btnPenMode" title="画笔">✒️ 笔</button>
         <button class="scratch-tool-btn" id="btnPenSize" title="切换笔触粗细">细</button>
         <button class="scratch-tool-btn" id="btnEraserMode" title="橡皮擦">🧽 擦</button>
+        <button class="scratch-tool-btn" id="btnPanMode" title="拖动画布（也支持随时双指拖动）">✋ 拖动</button>
       </div>
       <div class="scratch-divider"></div>
       <div class="scratch-group">
@@ -2754,6 +2819,14 @@ mark.kb-hl.current {
       <button class="scratch-close-btn" id="btnCloseScratch">完成 ✕</button>
     </div>
     <canvas id="scratchCanvas"></canvas>
+    <div class="scratch-pan-hint" id="scratchPanHint">无限画布：双指可随时拖动缩放，或点「✋ 拖动」单指拖移</div>
+    <div class="scratch-hud" aria-label="草稿纸画布导航">
+      <button class="scratch-hud-btn" id="btnScratchZoomOut" type="button" title="缩小画布">－</button>
+      <button class="scratch-hud-btn scratch-hud-zoom" id="btnScratchZoomReset" type="button" title="重置缩放为 100%">100%</button>
+      <button class="scratch-hud-btn" id="btnScratchZoomIn" type="button" title="放大画布">＋</button>
+      <button class="scratch-hud-btn" id="btnScratchMoreSpace" type="button" title="向下移出新空白演算空间">⬇️ 向下新空间</button>
+      <button class="scratch-hud-btn" id="btnScratchCenter" type="button" title="回到初始位置">📍 回原点</button>
+    </div>
   </div>
 
   <!-- ================= 题号快速跳转弹窗 ================= -->
@@ -10389,30 +10462,69 @@ window.CHEM_KNOWLEDGE = {
   }
 
   // ------------------------------------------------------------------------
-  // 10. 悬浮手写草稿纸（Apple Pencil 压感 + 手指平滑绘制 + 锁定滚动）
+  // 10. 悬浮无限手写草稿纸（无限画布 + 双指拖放缩放 + 单指拖动模式 + 普通电容笔防误触）
   // ------------------------------------------------------------------------
   const scratch = {
     canvas: document.getElementById("scratchCanvas"),
+    overlay: document.getElementById("scratchOverlay"),
     ctx: null,
+    dpr: 1,
     drawing: false,
-    mode: "pen",          // pen | eraser
+    panning: false,
+    mode: "pen",          // pen | eraser | pan
     color: "#1E2923",
     sizes: [2.4, 4.5, 8],
     sizeLabels: ["细", "中", "粗"],
     sizeIdx: 0,
     solidBg: false,
-    strokes: [],          // 笔画历史栈（支持最多 50 步撤销）
+    viewX: 0,
+    viewY: 0,
+    zoom: 1,
+    minZoom: 0.45,
+    maxZoom: 2.6,
+    pointers: new Map(),  // pointerId -> { x, y }
+    panStart: null,
+    pinchState: null,
+    strokeStartTime: 0,
+    strokes: [],          // 笔画历史栈（世界坐标，支持最多 800 笔）
     currentStroke: null,
   };
   scratch.ctx = scratch.canvas.getContext("2d");
 
+  function screenToWorld(sx, sy) {
+    return {
+      x: (sx - scratch.viewX) / scratch.zoom,
+      y: (sy - scratch.viewY) / scratch.zoom,
+    };
+  }
+
+  function applyScratchTransform() {
+    scratch.ctx.setTransform(
+      scratch.dpr * scratch.zoom,
+      0,
+      0,
+      scratch.dpr * scratch.zoom,
+      scratch.dpr * scratch.viewX,
+      scratch.dpr * scratch.viewY
+    );
+  }
+
+  function syncScratchHudAndGrid() {
+    if (scratch.overlay) {
+      const gridStep = Math.max(10, Math.round(24 * scratch.zoom * 10) / 10);
+      scratch.overlay.style.backgroundPosition = `${Math.round(scratch.viewX)}px ${Math.round(scratch.viewY)}px`;
+      scratch.overlay.style.backgroundSize = `${gridStep}px ${gridStep}px`;
+    }
+    const zBtn = document.getElementById("btnScratchZoomReset");
+    if (zBtn) zBtn.textContent = `${Math.round(scratch.zoom * 100)}%`;
+  }
+
   function resizeScratchCanvas() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    scratch.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     const w = window.innerWidth;
     const h = window.innerHeight;
-    scratch.canvas.width = Math.floor(w * dpr);
-    scratch.canvas.height = Math.floor(h * dpr);
-    scratch.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    scratch.canvas.width = Math.floor(w * scratch.dpr);
+    scratch.canvas.height = Math.floor(h * scratch.dpr);
     redrawAllStrokes();
   }
 
@@ -10465,7 +10577,32 @@ window.CHEM_KNOWLEDGE = {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, scratch.canvas.width, scratch.canvas.height);
     ctx.restore();
+    applyScratchTransform();
     for (const st of scratch.strokes) drawStrokePath(ctx, st);
+    if (scratch.currentStroke && scratch.currentStroke.points.length) {
+      drawStrokePath(ctx, scratch.currentStroke);
+    }
+    syncScratchHudAndGrid();
+  }
+
+  function zoomScratchAt(targetZoom, pivotX, pivotY) {
+    const nextZoom = Math.min(scratch.maxZoom, Math.max(scratch.minZoom, targetZoom));
+    const wx = (pivotX - scratch.viewX) / scratch.zoom;
+    const wy = (pivotY - scratch.viewY) / scratch.zoom;
+    scratch.zoom = nextZoom;
+    scratch.viewX = pivotX - wx * nextZoom;
+    scratch.viewY = pivotY - wy * nextZoom;
+    redrawAllStrokes();
+  }
+
+  function setScratchMode(mode) {
+    scratch.mode = mode;
+    document.getElementById("btnPenMode").classList.toggle("active", mode === "pen");
+    document.getElementById("btnEraserMode").classList.toggle("active", mode === "eraser");
+    const panBtn = document.getElementById("btnPanMode");
+    if (panBtn) panBtn.classList.toggle("active", mode === "pan");
+    scratch.canvas.classList.toggle("pan-mode", mode === "pan");
+    if (mode !== "pan") scratch.canvas.classList.remove("panning");
   }
 
   function openScratchpad() {
@@ -10479,11 +10616,21 @@ window.CHEM_KNOWLEDGE = {
     if (saveBtn) {
       saveBtn.classList.toggle("hidden", !(ui.view === "study" && ui.filteredIds.length > 0));
     }
+    scratch.pointers.clear();
+    scratch.pinchState = null;
+    scratch.panning = false;
+    scratch.drawing = false;
+    scratch.currentStroke = null;
     resizeScratchCanvas();
     document.querySelectorAll('.dock-btn[data-tool="scratch"]').forEach((b) => b.classList.add("active"));
   }
 
   function closeScratchpad() {
+    finishStroke();
+    scratch.pointers.clear();
+    scratch.pinchState = null;
+    scratch.panning = false;
+    scratch.canvas.classList.remove("panning");
     ui.scratchOpen = false;
     const ov = document.getElementById("scratchOverlay");
     ov.classList.add("hidden");
@@ -10492,34 +10639,118 @@ window.CHEM_KNOWLEDGE = {
     document.querySelectorAll('.dock-btn[data-tool="scratch"]').forEach((b) => b.classList.remove("active"));
   }
 
-  // Pointer Events 支持 Apple Pencil（含轻微压感响应）与手指
+  function getTwoPointerMetrics() {
+    const arr = Array.from(scratch.pointers.values());
+    if (arr.length < 2) return null;
+    const a = arr[0];
+    const b = arr[1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    return {
+      dist: Math.max(10, Math.hypot(dx, dy)),
+      midX: (a.x + b.x) / 2,
+      midY: (a.y + b.y) / 2,
+    };
+  }
+
+  // Pointer Events 支持普通电容笔 / 手指 / 鼠标，并内置随时双指拖动缩放 + 单指拖动模式
   scratch.canvas.addEventListener("pointerdown", (e) => {
     e.preventDefault();
-    scratch.canvas.setPointerCapture(e.pointerId);
+    try { scratch.canvas.setPointerCapture(e.pointerId); } catch {}
+    scratch.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // 双指触控：立即进入双指拖动 + 缩放（同时自动撤销刚落下的第一指误触点）
+    if (scratch.pointers.size >= 2) {
+      if (scratch.drawing) {
+        const quickDot = Date.now() - scratch.strokeStartTime < 180 || (scratch.currentStroke && scratch.currentStroke.points.length <= 4);
+        if (!quickDot && scratch.currentStroke && scratch.currentStroke.points.length) {
+          scratch.strokes.push(scratch.currentStroke);
+          if (scratch.strokes.length > 800) scratch.strokes.shift();
+        }
+        scratch.drawing = false;
+        scratch.currentStroke = null;
+        redrawAllStrokes();
+      }
+      scratch.panning = false;
+      const m = getTwoPointerMetrics();
+      if (m) {
+        scratch.pinchState = {
+          dist: m.dist,
+          midX: m.midX,
+          midY: m.midY,
+          viewX: scratch.viewX,
+          viewY: scratch.viewY,
+          zoom: scratch.zoom,
+        };
+      }
+      return;
+    }
+
+    // 单指/电容笔：拖动模式（或鼠标中键/右键）拖动画布
+    if (scratch.mode === "pan" || e.button === 1 || e.button === 2) {
+      scratch.panning = true;
+      scratch.canvas.classList.add("panning");
+      scratch.panStart = { x: e.clientX, y: e.clientY, viewX: scratch.viewX, viewY: scratch.viewY };
+      return;
+    }
+
+    // 单指/电容笔：正常书写或擦除（转换至世界坐标）
     scratch.drawing = true;
+    scratch.strokeStartTime = Date.now();
     const baseSize = scratch.sizes[scratch.sizeIdx];
     const penFactor = e.pointerType === "pen" && e.pressure > 0 ? 0.75 + e.pressure * 0.6 : 1;
+    const wpt = screenToWorld(e.clientX, e.clientY);
     scratch.currentStroke = {
       mode: scratch.mode,
       color: scratch.color,
-      size: baseSize * penFactor,
-      points: [{ x: e.clientX, y: e.clientY }],
+      size: (baseSize * penFactor) / scratch.zoom,
+      points: [wpt],
     };
+    applyScratchTransform();
     drawStrokePath(scratch.ctx, scratch.currentStroke);
   });
 
   scratch.canvas.addEventListener("pointermove", (e) => {
-    if (!scratch.drawing || !scratch.currentStroke) return;
+    if (!scratch.pointers.has(e.pointerId)) return;
     e.preventDefault();
+    scratch.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // 双指拖动 + 缩放
+    if (scratch.pointers.size >= 2 && scratch.pinchState) {
+      const m = getTwoPointerMetrics();
+      if (!m) return;
+      const ps = scratch.pinchState;
+      const nextZoom = Math.min(scratch.maxZoom, Math.max(scratch.minZoom, ps.zoom * (m.dist / ps.dist)));
+      const worldPivotX = (ps.midX - ps.viewX) / ps.zoom;
+      const worldPivotY = (ps.midY - ps.viewY) / ps.zoom;
+      scratch.zoom = nextZoom;
+      scratch.viewX = m.midX - worldPivotX * nextZoom;
+      scratch.viewY = m.midY - worldPivotY * nextZoom;
+      redrawAllStrokes();
+      return;
+    }
+
+    // 单指拖动模式
+    if (scratch.panning && scratch.panStart) {
+      scratch.viewX = scratch.panStart.viewX + (e.clientX - scratch.panStart.x);
+      scratch.viewY = scratch.panStart.viewY + (e.clientY - scratch.panStart.y);
+      redrawAllStrokes();
+      return;
+    }
+
+    // 书写 / 擦除
+    if (!scratch.drawing || !scratch.currentStroke) return;
     const pts = scratch.currentStroke.points;
     const last = pts[pts.length - 1];
-    const dx = e.clientX - last.x;
-    const dy = e.clientY - last.y;
-    if (dx * dx + dy * dy < 2.2) return; // 过滤微抖动
-    pts.push({ x: e.clientX, y: e.clientY });
+    const wpt = screenToWorld(e.clientX, e.clientY);
+    const screenDx = (wpt.x - last.x) * scratch.zoom;
+    const screenDy = (wpt.y - last.y) * scratch.zoom;
+    if (screenDx * screenDx + screenDy * screenDy < 2.2) return; // 过滤微抖动
+    pts.push(wpt);
 
     // 增量平滑绘制最新一段
     const ctx = scratch.ctx;
+    applyScratchTransform();
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -10541,7 +10772,7 @@ window.CHEM_KNOWLEDGE = {
       ctx.quadraticCurveTo(p1.x, p1.y, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
     } else {
       ctx.moveTo(last.x, last.y);
-      ctx.lineTo(e.clientX, e.clientY);
+      ctx.lineTo(wpt.x, wpt.y);
     }
     ctx.stroke();
     ctx.restore();
@@ -10552,12 +10783,41 @@ window.CHEM_KNOWLEDGE = {
     scratch.drawing = false;
     if (scratch.currentStroke && scratch.currentStroke.points.length) {
       scratch.strokes.push(scratch.currentStroke);
-      if (scratch.strokes.length > 50) scratch.strokes.shift();
+      if (scratch.strokes.length > 800) scratch.strokes.shift();
     }
     scratch.currentStroke = null;
   }
-  scratch.canvas.addEventListener("pointerup", finishStroke);
-  scratch.canvas.addEventListener("pointercancel", finishStroke);
+
+  function handleScratchPointerUp(e) {
+    scratch.pointers.delete(e.pointerId);
+    if (scratch.pointers.size < 2) {
+      scratch.pinchState = null;
+    }
+    if (scratch.panning && scratch.pointers.size === 0) {
+      scratch.panning = false;
+      scratch.panStart = null;
+      scratch.canvas.classList.remove("panning");
+    }
+    if (scratch.drawing && scratch.pointers.size === 0) {
+      finishStroke();
+    }
+  }
+  scratch.canvas.addEventListener("pointerup", handleScratchPointerUp);
+  scratch.canvas.addEventListener("pointercancel", handleScratchPointerUp);
+
+  // 触控板 / 鼠标滚轮平移与缩放
+  scratch.canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      zoomScratchAt(scratch.zoom * factor, e.clientX, e.clientY);
+    } else {
+      scratch.viewX -= e.deltaX;
+      scratch.viewY -= e.deltaY;
+      redrawAllStrokes();
+    }
+  }, { passive: false });
+
   // 防止 iPad Safari 电容笔触摸滚动页面、弹出选字菜单
   scratch.canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
   scratch.canvas.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
@@ -10568,22 +10828,14 @@ window.CHEM_KNOWLEDGE = {
   document.querySelectorAll(".pen-color").forEach((btn) => {
     btn.onclick = () => {
       scratch.color = btn.dataset.color;
-      scratch.mode = "pen";
+      setScratchMode("pen");
       document.querySelectorAll(".pen-color").forEach((b) => b.classList.toggle("active", b === btn));
-      document.getElementById("btnPenMode").classList.add("active");
-      document.getElementById("btnEraserMode").classList.remove("active");
     };
   });
-  document.getElementById("btnPenMode").onclick = () => {
-    scratch.mode = "pen";
-    document.getElementById("btnPenMode").classList.add("active");
-    document.getElementById("btnEraserMode").classList.remove("active");
-  };
-  document.getElementById("btnEraserMode").onclick = () => {
-    scratch.mode = "eraser";
-    document.getElementById("btnEraserMode").classList.add("active");
-    document.getElementById("btnPenMode").classList.remove("active");
-  };
+  document.getElementById("btnPenMode").onclick = () => setScratchMode("pen");
+  document.getElementById("btnEraserMode").onclick = () => setScratchMode("eraser");
+  const btnPanMode = document.getElementById("btnPanMode");
+  if (btnPanMode) btnPanMode.onclick = () => setScratchMode(scratch.mode === "pan" ? "pen" : "pan");
   document.getElementById("btnPenSize").onclick = (e) => {
     scratch.sizeIdx = (scratch.sizeIdx + 1) % scratch.sizes.length;
     e.currentTarget.textContent = scratch.sizeLabels[scratch.sizeIdx];
@@ -10593,7 +10845,12 @@ window.CHEM_KNOWLEDGE = {
     redrawAllStrokes();
   };
   document.getElementById("btnScratchClear").onclick = () => {
+    if (!scratch.strokes.length) return;
+    if (!confirm("确定清空当前草稿纸的全部演算内容吗？")) return;
     scratch.strokes = [];
+    scratch.viewX = 0;
+    scratch.viewY = 0;
+    scratch.zoom = 1;
     redrawAllStrokes();
   };
   document.getElementById("btnScratchBg").onclick = (e) => {
@@ -10601,6 +10858,39 @@ window.CHEM_KNOWLEDGE = {
     document.getElementById("scratchOverlay").classList.toggle("solid-bg", scratch.solidBg);
     e.currentTarget.textContent = scratch.solidBg ? "⬜ 纯白纸" : "📄 半透明";
   };
+
+  // 右下角缩放、向下扩展新空间与回原点导航
+  const btnZoomIn = document.getElementById("btnScratchZoomIn");
+  const btnZoomOut = document.getElementById("btnScratchZoomOut");
+  const btnZoomReset = document.getElementById("btnScratchZoomReset");
+  const btnMoreSpace = document.getElementById("btnScratchMoreSpace");
+  const btnCenter = document.getElementById("btnScratchCenter");
+
+  if (btnZoomIn) {
+    btnZoomIn.onclick = () => zoomScratchAt(scratch.zoom * 1.2, window.innerWidth / 2, window.innerHeight / 2);
+  }
+  if (btnZoomOut) {
+    btnZoomOut.onclick = () => zoomScratchAt(scratch.zoom / 1.2, window.innerWidth / 2, window.innerHeight / 2);
+  }
+  if (btnZoomReset) {
+    btnZoomReset.onclick = () => zoomScratchAt(1, window.innerWidth / 2, window.innerHeight / 2);
+  }
+  if (btnMoreSpace) {
+    btnMoreSpace.onclick = () => {
+      scratch.viewY -= Math.round(window.innerHeight * 0.62);
+      redrawAllStrokes();
+      showToast("⬇️ 已移出下方新空白演算区（可点「📍 回原点」或拖动返回）");
+    };
+  }
+  if (btnCenter) {
+    btnCenter.onclick = () => {
+      scratch.viewX = 0;
+      scratch.viewY = 0;
+      scratch.zoom = 1;
+      redrawAllStrokes();
+    };
+  }
+
   document.getElementById("btnScratchSaveToNote").onclick = () => {
     if (ui.view !== "study" || !ui.filteredIds.length) return;
     if (!scratch.strokes.length) {
@@ -10608,22 +10898,39 @@ window.CHEM_KNOWLEDGE = {
       return;
     }
     const qid = ui.filteredIds[ui.currentIndex];
-    const scaleToLogical = HN_LOGICAL_W / Math.max(320, window.innerWidth);
+    // 自动计算全部世界坐标笔画包围盒，保证拖得很远写的内容也能完整缩放到本题笔记里
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const st of scratch.strokes) {
+      for (const pt of st.points) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+    }
+    const spanW = Math.max(320, maxX - minX + 40);
+    const scaleToLogical = Math.min(1.15, (HN_LOGICAL_W - 40) / spanW);
+    const offsetX = 20 - minX * scaleToLogical;
+    const offsetY = 20 - minY * scaleToLogical;
+
     const converted = scratch.strokes.map((st) => ({
-      m: st.mode,
+      m: st.mode === "eraser" ? "eraser" : "pen",
       c: st.color,
-      s: Math.round(st.size * scaleToLogical * 10) / 10,
+      s: Math.max(1.2, Math.round(st.size * scaleToLogical * 10) / 10),
       p: st.points.map((pt) => [
-        Math.round(pt.x * scaleToLogical * 10) / 10,
-        Math.round(pt.y * scaleToLogical * 10) / 10,
+        Math.round((pt.x * scaleToLogical + offsetX) * 10) / 10,
+        Math.round((pt.y * scaleToLogical + offsetY) * 10) / 10,
       ]),
     }));
     if (!state.handNotes) state.handNotes = {};
     state.handNotes[qid] = (state.handNotes[qid] || []).concat(converted);
-    if (!state.handNotePrefs) state.handNotePrefs = { tab: "hand", color: "#1E2923", sizeIdx: 0, bg: "lined", heightIdx: 0, pencilOnly: false };
+    if (!state.handNotePrefs) state.handNotePrefs = { tab: "hand", color: "#1E2923", sizeIdx: 0, bg: "lined", heightIdx: 0 };
     state.handNotePrefs.tab = "hand";
     saveState();
     scratch.strokes = [];
+    scratch.viewX = 0;
+    scratch.viewY = 0;
+    scratch.zoom = 1;
     redrawAllStrokes();
     closeScratchpad();
     renderCurrentQuestion();

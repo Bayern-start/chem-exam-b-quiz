@@ -1341,6 +1341,73 @@ table.orbital-table td {
   -webkit-touch-callout: none;
   cursor: crosshair;
 }
+.hn-canvas.pan-mode {
+  cursor: grab;
+}
+.hn-canvas.pan-mode.panning {
+  cursor: grabbing;
+}
+.hn-hud {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 11px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  flex-wrap: wrap;
+  max-width: calc(100% - 16px);
+}
+.hn-hud-btn {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.hn-hud-btn:active { transform: scale(0.96); }
+.hn-hud-zoom {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.exam-ans-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.exam-review-hand-wrap {
+  margin: 8px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  background-color: #FFFDF8;
+  background-image: linear-gradient(to bottom, transparent 27px, rgba(45, 106, 79, 0.12) 27px, rgba(45, 106, 79, 0.12) 28px);
+  background-size: 100% 28px;
+}
+[data-theme="dark"] .exam-review-hand-wrap {
+  background-color: #16211D;
+  background-image: linear-gradient(to bottom, transparent 27px, rgba(160, 210, 185, 0.10) 27px, rgba(160, 210, 185, 0.10) 28px);
+}
+.exam-review-hand-canvas {
+  width: 100%;
+  height: 210px;
+  display: block;
+}
 .hand-note-box {
   -webkit-user-select: none;
   user-select: none;
@@ -7590,7 +7657,17 @@ window.CHEM_KNOWLEDGE = {
     } catch {
       keepStem = {};
     }
-    const core = Object.assign({}, st, { handNotes: {}, stemMarks: keepStem });
+    let keepExam = st.activeExam || null;
+    if (keepExam && keepExam.handAnswers) {
+      try {
+        if (JSON.stringify(keepExam.handAnswers).length > 400_000) {
+          keepExam = Object.assign({}, keepExam, { handAnswers: {} });
+        }
+      } catch {
+        keepExam = Object.assign({}, keepExam, { handAnswers: {} });
+      }
+    }
+    const core = Object.assign({}, st, { handNotes: {}, stemMarks: keepStem, activeExam: keepExam });
     return core;
   }
 
@@ -7725,11 +7802,14 @@ window.CHEM_KNOWLEDGE = {
 
   let activeNoteFlush = null;
   let activeExamInputFlush = null;
+  let activeExamHandFlush = null;
   let activeHandStrokeFlush = null;
   let activeStemStrokeFlush = null;
+  let activeExamHandRedraw = null;
   function flushPendingInputs() {
     if (typeof activeNoteFlush === "function") activeNoteFlush();
     if (typeof activeExamInputFlush === "function") activeExamInputFlush();
+    if (typeof activeExamHandFlush === "function") activeExamHandFlush();
     if (typeof activeHandStrokeFlush === "function") activeHandStrokeFlush();
     if (typeof activeStemStrokeFlush === "function") activeStemStrokeFlush();
   }
@@ -7754,6 +7834,8 @@ window.CHEM_KNOWLEDGE = {
     activeTool: null,          // null | 'sop' | 'constants' | 'calc'
     scratchOpen: false,
     handNoteFullscreen: false,
+    examAnsTab: "hand",        // 模拟考主观题作答方式：hand | text
+    examHandFullscreen: false,
     kbDocId: "formulas",
     kbQuery: "",
     kbMatchIdx: 0,
@@ -8547,7 +8629,7 @@ window.CHEM_KNOWLEDGE = {
 
     const hnSizes = [2.2, 4.0, 7.2];
     const hnSizeLabels = ["细", "中", "粗"];
-    const hnHeights = [250, 380, 520];
+    const hnHeights = [340, 480, 660];
     const hnBgLabels = { lined: "📃 横线", dot: "⠿ 点阵", plain: "⬜ 白纸" };
 
     const stemStrokes = (state.stemMarks && state.stemMarks[qid]) || [];
@@ -8615,7 +8697,7 @@ window.CHEM_KNOWLEDGE = {
       <div class="note-section">
         <div class="note-header">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <span>📝 单题笔记</span>
+            <span>📝 单题笔记 / 手写作答</span>
             <div class="note-mode-tabs">
               <button class="note-tab-btn ${hnPrefs.tab === "hand" ? "active" : ""}" data-note-tab="hand">
                 ✍️ 手写笔记${handStrokes.length ? ` (${handStrokes.length}笔)` : ""}
@@ -8636,19 +8718,27 @@ window.CHEM_KNOWLEDGE = {
               <button class="hn-swatch ${hnPrefs.color === "#2563EB" ? "active" : ""}" data-hn-color="#2563EB" style="--sw:#2563EB" title="墨蓝"></button>
               <button class="hn-swatch ${hnPrefs.color === "#2D6A4F" ? "active" : ""}" data-hn-color="#2D6A4F" style="--sw:#2D6A4F" title="松柏绿"></button>
             </div>
-            <button id="btnHnPen" class="hn-btn active">✒️ 笔</button>
-            <button id="btnHnSize" class="hn-btn">${hnSizeLabels[hnPrefs.sizeIdx]}</button>
-            <button id="btnHnEraser" class="hn-btn">🧽 擦</button>
-            <button id="btnHnUndo" class="hn-btn">↩️ 撤销</button>
-            <button id="btnHnClear" class="hn-btn danger">🗑️ 清空</button>
-            <button id="btnHnBg" class="hn-btn">${hnBgLabels[hnPrefs.bg] || "📃 横线"}</button>
-            <button id="btnHnHeight" class="hn-btn" title="切换画板高度">↕ 加高</button>
-            <button id="btnHnFullscreen" class="hn-btn">${ui.handNoteFullscreen ? "⤡ 退出全屏" : "⤢ 全屏写"}</button>
+            <button id="btnHnPen" class="hn-btn active" type="button">✒️ 笔</button>
+            <button id="btnHnSize" class="hn-btn" type="button">${hnSizeLabels[hnPrefs.sizeIdx]}</button>
+            <button id="btnHnEraser" class="hn-btn" type="button">🧽 擦</button>
+            <button id="btnHnPan" class="hn-btn" type="button" title="拖动画布（也支持随时双指拖动缩放）">✋ 拖动</button>
+            <button id="btnHnUndo" class="hn-btn" type="button">↩️ 撤销</button>
+            <button id="btnHnClear" class="hn-btn danger" type="button">🗑️ 清空</button>
+            <button id="btnHnBg" class="hn-btn" type="button">${hnBgLabels[hnPrefs.bg] || "📃 横线"}</button>
+            <button id="btnHnHeight" class="hn-btn" type="button" title="切换画板高度">↕ 加高</button>
+            <button id="btnHnFullscreen" class="hn-btn" type="button">${ui.handNoteFullscreen ? "⤡ 退出全屏" : "⤢ 全屏写"}</button>
           </div>
-          <div id="hnCanvasWrap" class="hn-canvas-wrap bg-${hnPrefs.bg}" style="height:${hnHeights[hnPrefs.heightIdx]}px;">
+          <div id="hnCanvasWrap" class="hn-canvas-wrap bg-${hnPrefs.bg}" style="height:${hnHeights[hnPrefs.heightIdx] || 340}px;">
             <canvas id="hnCanvas" class="hn-canvas"></canvas>
             <div id="hnPlaceholder" class="hn-placeholder ${handStrokes.length ? "hidden" : ""}">
-              ✏️ 用平板笔或手指直接在这里手写本题笔记与演算（画板外可上下划动页面，每题自动保存）
+              ✏️ 无限可拖动画板：普通电容笔直接写答案与笔记，双指或点「✋ 拖动」可自由拖移缩放（每题自动保存）
+            </div>
+            <div class="hn-hud" aria-label="笔记画布导航">
+              <button id="btnHnZoomOut" class="hn-hud-btn" type="button" title="缩小">－</button>
+              <button id="btnHnZoomReset" class="hn-hud-btn hn-hud-zoom" type="button" title="重置缩放">100%</button>
+              <button id="btnHnZoomIn" class="hn-hud-btn" type="button" title="放大">＋</button>
+              <button id="btnHnMoreSpace" class="hn-hud-btn" type="button" title="向下移出新空白空间">⬇️ 向下新空间</button>
+              <button id="btnHnCenter" class="hn-hud-btn" type="button" title="回到初始位置">📍 回原点</button>
             </div>
           </div>
         </div>
@@ -9072,96 +9162,251 @@ window.CHEM_KNOWLEDGE = {
     ctx.restore();
   }
 
-  function initInlineHandNote(qid, hnSizes, hnSizeLabels, hnHeights, hnBgLabels) {
-    const canvas = document.getElementById("hnCanvas");
-    const wrap = document.getElementById("hnCanvasWrap");
-    const box = document.getElementById("handNoteBox");
-    const placeholder = document.getElementById("hnPlaceholder");
-    if (!canvas || !wrap) return;
+  function mountInfiniteCanvasBoard(opts) {
+    const {
+      canvas,
+      wrap,
+      box,
+      placeholder,
+      prefs,
+      sizes,
+      sizeLabels,
+      heights,
+      bgLabels,
+      initialStrokes,
+      maxStrokes = 800,
+      clearConfirmText = "确定清空当前画板的全部手写内容吗？",
+      getFullscreen,
+      setFullscreen,
+      onPersist,
+      ids,
+    } = opts;
+    if (!canvas || !wrap || !box) return null;
 
     const ctx = canvas.getContext("2d");
-    const prefs = state.handNotePrefs;
-    if (!state.handNotes) state.handNotes = {};
-    let strokes = state.handNotes[qid] ? state.handNotes[qid].slice() : [];
-    let toolMode = "pen"; // pen | eraser
+    let strokes = Array.isArray(initialStrokes) ? initialStrokes.slice() : [];
+    let toolMode = "pen"; // pen | eraser | pan
     let drawing = false;
+    let panning = false;
     let curStroke = null;
-    let scale = 1;
+    let strokeStartTime = 0;
+    let baseScale = 1;
+    let dpr = 1;
+    let cw = 300;
+    let ch = 300;
+    let viewX = 0;
+    let viewY = 0;
+    let zoom = 1;
+    const minZoom = 0.45;
+    const maxZoom = 2.6;
+    const pointers = new Map();
+    let panStart = null;
+    let pinchState = null;
 
-    function flashSaved() {
-      const tag = document.getElementById("noteSavedTag");
-      if (tag) {
-        tag.textContent = "✓ 手写笔记已自动保存";
-        setTimeout(() => { if (tag) tag.textContent = ""; }, 1600);
-      }
-      const tabBtn = document.querySelector('[data-note-tab="hand"]');
-      if (tabBtn) tabBtn.textContent = `✍️ 手写笔记${strokes.length ? ` (${strokes.length}笔)` : ""}`;
+    function totalScale() {
+      return Math.max(0.05, baseScale * zoom);
     }
 
-    function persistStrokes() {
-      if (strokes.length) state.handNotes[qid] = strokes;
-      else delete state.handNotes[qid];
-      saveState();
-      if (placeholder) placeholder.classList.toggle("hidden", strokes.length > 0);
-      flashSaved();
+    function applyTransform() {
+      const s = totalScale();
+      ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * viewX, dpr * viewY);
+    }
+
+    function syncGridAndHud() {
+      if (prefs.bg === "lined") {
+        const lineH = Math.max(14, Math.round(32 * zoom));
+        wrap.style.backgroundPosition = `0px ${Math.round(viewY)}px`;
+        wrap.style.backgroundSize = `100% ${lineH}px`;
+      } else if (prefs.bg === "dot") {
+        const dotS = Math.max(10, Math.round(22 * zoom));
+        wrap.style.backgroundPosition = `${Math.round(viewX)}px ${Math.round(viewY)}px`;
+        wrap.style.backgroundSize = `${dotS}px ${dotS}px`;
+      } else {
+        wrap.style.backgroundPosition = "";
+        wrap.style.backgroundSize = "";
+      }
+      const zEl = document.getElementById(ids.zoomReset);
+      if (zEl) zEl.textContent = `${Math.round(zoom * 100)}%`;
+    }
+
+    function redrawAll() {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      applyTransform();
+      for (const st of strokes) drawCompactStroke(ctx, st);
+      if (curStroke && curStroke.p.length) drawCompactStroke(ctx, curStroke);
+      syncGridAndHud();
     }
 
     function resizeAndRedraw() {
       const rect = wrap.getBoundingClientRect();
-      const cw = Math.max(100, rect.width);
-      const ch = Math.max(100, rect.height);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      scale = cw / HN_LOGICAL_W;
+      cw = Math.max(100, rect.width);
+      ch = Math.max(100, rect.height);
+      dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      baseScale = cw / HN_LOGICAL_W;
       canvas.width = Math.floor(cw * dpr);
       canvas.height = Math.floor(ch * dpr);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-      for (const st of strokes) drawCompactStroke(ctx, st);
+      redrawAll();
     }
 
-    activeHandNoteRedraw = resizeAndRedraw;
-    // 下一帧确保布局尺寸已计算完成
-    requestAnimationFrame(resizeAndRedraw);
+    function zoomAt(targetZoom, pivotX, pivotY) {
+      const nextZoom = Math.min(maxZoom, Math.max(minZoom, targetZoom));
+      const wx = (pivotX - viewX) / (baseScale * zoom);
+      const wy = (pivotY - viewY) / (baseScale * zoom);
+      zoom = nextZoom;
+      viewX = pivotX - wx * (baseScale * nextZoom);
+      viewY = pivotY - wy * (baseScale * nextZoom);
+      redrawAll();
+    }
 
-    function toLogical(e) {
+    function setMode(mode) {
+      toolMode = mode;
+      const penBtn = document.getElementById(ids.pen);
+      const erBtn = document.getElementById(ids.eraser);
+      const panBtn = document.getElementById(ids.pan);
+      if (penBtn) penBtn.classList.toggle("active", mode === "pen");
+      if (erBtn) erBtn.classList.toggle("active", mode === "eraser");
+      if (panBtn) panBtn.classList.toggle("active", mode === "pan");
+      canvas.classList.toggle("pan-mode", mode === "pan");
+      if (mode !== "pan") canvas.classList.remove("panning");
+    }
+
+    function persistStrokes() {
+      if (placeholder) placeholder.classList.toggle("hidden", strokes.length > 0);
+      if (typeof onPersist === "function") onPersist(strokes.slice());
+    }
+
+    function toLogicalFromClient(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
-      const lx = (e.clientX - rect.left) / (scale || 1);
-      const ly = (e.clientY - rect.top) / (scale || 1);
-      return [Math.round(lx * 10) / 10, Math.round(ly * 10) / 10];
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const s = totalScale();
+      return [Math.round(((sx - viewX) / s) * 10) / 10, Math.round(((sy - viewY) / s) * 10) / 10];
     }
+
+    function getTwoMetrics() {
+      const arr = Array.from(pointers.values());
+      if (arr.length < 2) return null;
+      const a = arr[0];
+      const b = arr[1];
+      return {
+        dist: Math.max(10, Math.hypot(b.x - a.x, b.y - a.y)),
+        midX: (a.x + b.x) / 2,
+        midY: (a.y + b.y) / 2,
+      };
+    }
+
+    function endStroke() {
+      if (!drawing) return;
+      drawing = false;
+      if (curStroke && curStroke.p.length) {
+        strokes.push(curStroke);
+        if (strokes.length > maxStrokes) strokes.shift();
+        curStroke = null;
+        persistStrokes();
+      } else {
+        curStroke = null;
+      }
+    }
+
+    requestAnimationFrame(resizeAndRedraw);
 
     canvas.addEventListener("pointerdown", (e) => {
       e.preventDefault();
       e.stopPropagation();
       try { canvas.setPointerCapture(e.pointerId); } catch {}
+      const rect = canvas.getBoundingClientRect();
+      const lx = e.clientX - rect.left;
+      const ly = e.clientY - rect.top;
+      pointers.set(e.pointerId, { x: lx, y: ly });
+
+      // 双指随时拖动 + 缩放（自动撤销刚落下的第一指误触点）
+      if (pointers.size >= 2) {
+        if (drawing) {
+          const quickDot = Date.now() - strokeStartTime < 180 || (curStroke && curStroke.p.length <= 4);
+          if (!quickDot && curStroke && curStroke.p.length) {
+            strokes.push(curStroke);
+            if (strokes.length > maxStrokes) strokes.shift();
+            persistStrokes();
+          }
+          drawing = false;
+          curStroke = null;
+          redrawAll();
+        }
+        panning = false;
+        const m = getTwoMetrics();
+        if (m) {
+          pinchState = { dist: m.dist, midX: m.midX, midY: m.midY, viewX, viewY, zoom };
+        }
+        return;
+      }
+
+      if (toolMode === "pan" || e.button === 1 || e.button === 2) {
+        panning = true;
+        canvas.classList.add("panning");
+        panStart = { x: lx, y: ly, viewX, viewY };
+        return;
+      }
+
       drawing = true;
-      const baseSize = hnSizes[prefs.sizeIdx] || 2.2;
-      // 兼容普通电容平板笔（pointerType=touch, pressure=0）及压感笔
+      strokeStartTime = Date.now();
+      const baseSize = sizes[prefs.sizeIdx] || 2.2;
       const penFactor = e.pointerType === "pen" && e.pressure > 0 ? 0.78 + e.pressure * 0.55 : 1;
-      const pt = toLogical(e);
+      const pt = toLogicalFromClient(e.clientX, e.clientY);
       curStroke = {
         m: toolMode,
         c: prefs.color,
-        s: Math.round(baseSize * penFactor * 10) / 10,
+        s: Math.round(((baseSize * penFactor) / zoom) * 10) / 10,
         p: [pt],
       };
       if (placeholder) placeholder.classList.add("hidden");
+      applyTransform();
       drawCompactStroke(ctx, curStroke);
     });
 
     canvas.addEventListener("pointermove", (e) => {
-      if (!drawing || !curStroke) return;
+      if (!pointers.has(e.pointerId)) return;
       e.preventDefault();
       e.stopPropagation();
-      const pt = toLogical(e);
+      const rect = canvas.getBoundingClientRect();
+      const lx = e.clientX - rect.left;
+      const ly = e.clientY - rect.top;
+      pointers.set(e.pointerId, { x: lx, y: ly });
+
+      if (pointers.size >= 2 && pinchState) {
+        const m = getTwoMetrics();
+        if (!m) return;
+        const ps = pinchState;
+        const nextZoom = Math.min(maxZoom, Math.max(minZoom, ps.zoom * (m.dist / ps.dist)));
+        const worldPivotX = (ps.midX - ps.viewX) / (baseScale * ps.zoom);
+        const worldPivotY = (ps.midY - ps.viewY) / (baseScale * ps.zoom);
+        zoom = nextZoom;
+        viewX = m.midX - worldPivotX * (baseScale * nextZoom);
+        viewY = m.midY - worldPivotY * (baseScale * nextZoom);
+        redrawAll();
+        return;
+      }
+
+      if (panning && panStart) {
+        viewX = panStart.viewX + (lx - panStart.x);
+        viewY = panStart.viewY + (ly - panStart.y);
+        redrawAll();
+        return;
+      }
+
+      if (!drawing || !curStroke) return;
+      const pt = toLogicalFromClient(e.clientX, e.clientY);
       const pts = curStroke.p;
       const last = pts[pts.length - 1];
-      const dx = pt[0] - last[0];
-      const dy = pt[1] - last[1];
-      if (dx * dx + dy * dy < 1.8) return;
+      const s = totalScale();
+      const sdx = (pt[0] - last[0]) * s;
+      const sdy = (pt[1] - last[1]) * s;
+      if (sdx * sdx + sdy * sdy < 1.8) return;
       pts.push(pt);
 
+      applyTransform();
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -9189,84 +9434,238 @@ window.CHEM_KNOWLEDGE = {
       ctx.restore();
     });
 
-    function endHandStroke() {
-      if (!drawing) return;
-      drawing = false;
-      if (curStroke && curStroke.p.length) {
-        strokes.push(curStroke);
-        if (strokes.length > 180) strokes.shift();
-        persistStrokes();
+    function handleUp(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchState = null;
+      if (panning && pointers.size === 0) {
+        panning = false;
+        panStart = null;
+        canvas.classList.remove("panning");
       }
-      curStroke = null;
+      if (drawing && pointers.size === 0) {
+        endStroke();
+      }
     }
-    activeHandStrokeFlush = endHandStroke;
-    canvas.addEventListener("pointerup", endHandStroke);
-    canvas.addEventListener("pointercancel", endHandStroke);
-    // 彻底阻止 iPad Safari 上电容笔触控触发页面滚动、长按选字与双击缩放
+    canvas.addEventListener("pointerup", handleUp);
+    canvas.addEventListener("pointercancel", handleUp);
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        zoomAt(zoom * factor, e.clientX - rect.left, e.clientY - rect.top);
+      } else {
+        viewX -= e.deltaX;
+        viewY -= e.deltaY;
+        redrawAll();
+      }
+    }, { passive: false });
+
+    // 彻底阻止 iPad Safari 上普通电容笔触控触发页面滚动、长按选字与双击缩放
     canvas.addEventListener("touchstart", (e) => { e.preventDefault(); }, { passive: false });
     canvas.addEventListener("touchmove", (e) => { e.preventDefault(); }, { passive: false });
     canvas.addEventListener("touchend", (e) => { e.preventDefault(); }, { passive: false });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
     // 工具条交互
-    box.querySelectorAll("[data-hn-color]").forEach((btn) => {
+    box.querySelectorAll(`[${ids.colorAttr}]`).forEach((btn) => {
       btn.onclick = () => {
-        prefs.color = btn.dataset.hnColor;
-        toolMode = "pen";
-        saveState();
-        box.querySelectorAll("[data-hn-color]").forEach((b) => b.classList.toggle("active", b === btn));
-        document.getElementById("btnHnPen").classList.add("active");
-        document.getElementById("btnHnEraser").classList.remove("active");
+        prefs.color = btn.getAttribute(ids.colorAttr);
+        setMode("pen");
+        saveState({ silent: true });
+        box.querySelectorAll(`[${ids.colorAttr}]`).forEach((b) => b.classList.toggle("active", b === btn));
       };
     });
-    document.getElementById("btnHnPen").onclick = () => {
-      toolMode = "pen";
-      document.getElementById("btnHnPen").classList.add("active");
-      document.getElementById("btnHnEraser").classList.remove("active");
+    const penBtn = document.getElementById(ids.pen);
+    const erBtn = document.getElementById(ids.eraser);
+    const panBtn = document.getElementById(ids.pan);
+    const sizeBtn = document.getElementById(ids.size);
+    const undoBtn = document.getElementById(ids.undo);
+    const clearBtn = document.getElementById(ids.clear);
+    const bgBtn = document.getElementById(ids.bg);
+    const heightBtn = document.getElementById(ids.height);
+    const fsBtn = document.getElementById(ids.fullscreen);
+
+    if (penBtn) penBtn.onclick = () => setMode("pen");
+    if (erBtn) erBtn.onclick = () => setMode("eraser");
+    if (panBtn) panBtn.onclick = () => setMode(toolMode === "pan" ? "pen" : "pan");
+    if (sizeBtn) {
+      sizeBtn.onclick = (e) => {
+        prefs.sizeIdx = (prefs.sizeIdx + 1) % sizes.length;
+        saveState({ silent: true });
+        e.currentTarget.textContent = sizeLabels[prefs.sizeIdx];
+      };
+    }
+    if (undoBtn) {
+      undoBtn.onclick = () => {
+        if (!strokes.length) return;
+        strokes.pop();
+        redrawAll();
+        persistStrokes();
+      };
+    }
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        if (!strokes.length) return;
+        if (!confirm(clearConfirmText)) return;
+        strokes = [];
+        viewX = 0;
+        viewY = 0;
+        zoom = 1;
+        redrawAll();
+        persistStrokes();
+      };
+    }
+    if (bgBtn) {
+      bgBtn.onclick = (e) => {
+        const order = ["lined", "dot", "plain"];
+        prefs.bg = order[(order.indexOf(prefs.bg) + 1) % order.length];
+        saveState({ silent: true });
+        wrap.className = `hn-canvas-wrap bg-${prefs.bg}`;
+        e.currentTarget.textContent = bgLabels[prefs.bg];
+        syncGridAndHud();
+      };
+    }
+    if (heightBtn) {
+      heightBtn.onclick = () => {
+        prefs.heightIdx = ((prefs.heightIdx || 0) + 1) % heights.length;
+        saveState({ silent: true });
+        wrap.style.height = `${heights[prefs.heightIdx]}px`;
+        setTimeout(resizeAndRedraw, 220);
+      };
+    }
+    if (fsBtn && getFullscreen && setFullscreen) {
+      fsBtn.onclick = (e) => {
+        const next = !getFullscreen();
+        setFullscreen(next);
+        box.classList.toggle("fullscreen", next);
+        document.body.classList.toggle("scroll-locked", next);
+        e.currentTarget.textContent = next ? "⤡ 退出全屏" : "⤢ 全屏写";
+        requestAnimationFrame(resizeAndRedraw);
+      };
+    }
+
+    // 右下角缩放、向下新空间与回原点
+    const zIn = document.getElementById(ids.zoomIn);
+    const zOut = document.getElementById(ids.zoomOut);
+    const zReset = document.getElementById(ids.zoomReset);
+    const moreBtn = document.getElementById(ids.moreSpace);
+    const centerBtn = document.getElementById(ids.center);
+    if (zIn) zIn.onclick = () => zoomAt(zoom * 1.2, cw / 2, ch / 2);
+    if (zOut) zOut.onclick = () => zoomAt(zoom / 1.2, cw / 2, ch / 2);
+    if (zReset) zReset.onclick = () => zoomAt(1, cw / 2, ch / 2);
+    if (moreBtn) {
+      moreBtn.onclick = () => {
+        viewY -= Math.round(ch * 0.68);
+        redrawAll();
+      };
+    }
+    if (centerBtn) {
+      centerBtn.onclick = () => {
+        viewX = 0;
+        viewY = 0;
+        zoom = 1;
+        redrawAll();
+      };
+    }
+
+    return {
+      redraw: resizeAndRedraw,
+      flush: endStroke,
     };
-    document.getElementById("btnHnEraser").onclick = () => {
-      toolMode = "eraser";
-      document.getElementById("btnHnEraser").classList.add("active");
-      document.getElementById("btnHnPen").classList.remove("active");
-    };
-    document.getElementById("btnHnSize").onclick = (e) => {
-      prefs.sizeIdx = (prefs.sizeIdx + 1) % hnSizes.length;
-      saveState();
-      e.currentTarget.textContent = hnSizeLabels[prefs.sizeIdx];
-    };
-    document.getElementById("btnHnUndo").onclick = () => {
-      if (!strokes.length) return;
-      strokes.pop();
-      resizeAndRedraw();
-      persistStrokes();
-    };
-    document.getElementById("btnHnClear").onclick = () => {
-      if (!strokes.length) return;
-      if (!confirm("确定清空本题的手写笔记吗？")) return;
-      strokes = [];
-      resizeAndRedraw();
-      persistStrokes();
-    };
-    document.getElementById("btnHnBg").onclick = (e) => {
-      const order = ["lined", "dot", "plain"];
-      prefs.bg = order[(order.indexOf(prefs.bg) + 1) % order.length];
-      saveState();
-      wrap.className = `hn-canvas-wrap bg-${prefs.bg}`;
-      e.currentTarget.textContent = hnBgLabels[prefs.bg];
-    };
-    document.getElementById("btnHnHeight").onclick = () => {
-      prefs.heightIdx = (prefs.heightIdx + 1) % hnHeights.length;
-      saveState();
-      wrap.style.height = `${hnHeights[prefs.heightIdx]}px`;
-      setTimeout(resizeAndRedraw, 220);
-    };
-    document.getElementById("btnHnFullscreen").onclick = (e) => {
-      ui.handNoteFullscreen = !ui.handNoteFullscreen;
-      box.classList.toggle("fullscreen", ui.handNoteFullscreen);
-      document.body.classList.toggle("scroll-locked", ui.handNoteFullscreen);
-      e.currentTarget.textContent = ui.handNoteFullscreen ? "⤡ 退出全屏" : "⤢ 全屏写";
-      requestAnimationFrame(resizeAndRedraw);
-    };
+  }
+
+  function renderCompactStrokesPreview(canvas, strokes) {
+    if (!canvas || !Array.isArray(strokes) || !strokes.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const cw = Math.max(240, rect.width || 600);
+    const ch = Math.max(160, rect.height || 210);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(cw * dpr);
+    canvas.height = Math.floor(ch * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const st of strokes) {
+      for (const pt of st.p || []) {
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[1] < minY) minY = pt[1];
+        if (pt[0] > maxX) maxX = pt[0];
+        if (pt[1] > maxY) maxY = pt[1];
+      }
+    }
+    if (!Number.isFinite(minX)) return;
+    const pad = 16;
+    const spanX = Math.max(260, maxX - minX + pad * 2);
+    const spanY = Math.max(140, maxY - minY + pad * 2);
+    const fitScale = Math.min((cw - 16) / spanX, (ch - 16) / spanY, cw / HN_LOGICAL_W);
+    const ox = 8 - (minX - pad) * fitScale;
+    const oy = 8 - (minY - pad) * fitScale;
+    ctx.setTransform(dpr * fitScale, 0, 0, dpr * fitScale, dpr * ox, dpr * oy);
+    for (const st of strokes) drawCompactStroke(ctx, st);
+  }
+
+  function initInlineHandNote(qid, hnSizes, hnSizeLabels, hnHeights, hnBgLabels) {
+    const canvas = document.getElementById("hnCanvas");
+    const wrap = document.getElementById("hnCanvasWrap");
+    const box = document.getElementById("handNoteBox");
+    const placeholder = document.getElementById("hnPlaceholder");
+    if (!canvas || !wrap || !box) return;
+    if (!state.handNotes) state.handNotes = {};
+
+    const board = mountInfiniteCanvasBoard({
+      canvas,
+      wrap,
+      box,
+      placeholder,
+      prefs: state.handNotePrefs,
+      sizes: hnSizes,
+      sizeLabels: hnSizeLabels,
+      heights: hnHeights,
+      bgLabels: hnBgLabels,
+      initialStrokes: state.handNotes[qid] || [],
+      maxStrokes: 800,
+      clearConfirmText: "确定清空本题的手写笔记吗？",
+      getFullscreen: () => ui.handNoteFullscreen,
+      setFullscreen: (v) => { ui.handNoteFullscreen = v; },
+      onPersist: (nextStrokes) => {
+        if (nextStrokes.length) state.handNotes[qid] = nextStrokes;
+        else delete state.handNotes[qid];
+        saveState();
+        const tag = document.getElementById("noteSavedTag");
+        if (tag) {
+          tag.textContent = "✓ 手写笔记已自动保存";
+          setTimeout(() => { if (tag) tag.textContent = ""; }, 1600);
+        }
+        const tabBtn = document.querySelector('[data-note-tab="hand"]');
+        if (tabBtn) tabBtn.textContent = `✍️ 手写笔记${nextStrokes.length ? ` (${nextStrokes.length}笔)` : ""}`;
+      },
+      ids: {
+        colorAttr: "data-hn-color",
+        pen: "btnHnPen",
+        eraser: "btnHnEraser",
+        pan: "btnHnPan",
+        size: "btnHnSize",
+        undo: "btnHnUndo",
+        clear: "btnHnClear",
+        bg: "btnHnBg",
+        height: "btnHnHeight",
+        fullscreen: "btnHnFullscreen",
+        zoomIn: "btnHnZoomIn",
+        zoomOut: "btnHnZoomOut",
+        zoomReset: "btnHnZoomReset",
+        moreSpace: "btnHnMoreSpace",
+        center: "btnHnCenter",
+      },
+    });
+    if (board) {
+      activeHandNoteRedraw = board.redraw;
+      activeHandStrokeFlush = board.flush;
+    }
   }
 
   function goQuestion(delta) {
@@ -9336,6 +9735,13 @@ window.CHEM_KNOWLEDGE = {
     return picked;
   }
 
+  function examItemHasAnswer(ex, idx) {
+    if (!ex) return false;
+    const hasTxt = ((ex.answers && ex.answers[idx]) || "").trim() !== "";
+    const hasHand = !!(ex.handAnswers && Array.isArray(ex.handAnswers[idx]) && ex.handAnswers[idx].length > 0);
+    return hasTxt || hasHand;
+  }
+
   function serializeExam(ex) {
     if (!ex || !Array.isArray(ex.items) || !ex.items.length) return null;
     return {
@@ -9346,6 +9752,7 @@ window.CHEM_KNOWLEDGE = {
       remainingSec: ex.remainingSec,
       currentIndex: ex.currentIndex,
       answers: ex.answers || {},
+      handAnswers: ex.handAnswers || {},
       flagged: ex.flagged || {},
       selfScores: ex.selfScores || {},
       submitted: !!ex.submitted,
@@ -9370,6 +9777,7 @@ window.CHEM_KNOWLEDGE = {
       remainingSec: Math.max(0, Number(raw.remainingSec ?? raw.durationSec ?? 0)),
       currentIndex: Math.min(Math.max(0, Number(raw.currentIndex || 0)), items.length - 1),
       answers: Object.assign({}, raw.answers || {}),
+      handAnswers: Object.assign({}, raw.handAnswers || {}),
       flagged: Object.assign({}, raw.flagged || {}),
       selfScores: Object.assign({}, raw.selfScores || {}),
       submitted: !!raw.submitted,
@@ -9431,6 +9839,7 @@ window.CHEM_KNOWLEDGE = {
       remainingSec: cfg.durationSec,
       currentIndex: 0,
       answers: {},       // { idx: string }
+      handAnswers: {},   // { idx: [ { m, c, s, p } ] }
       flagged: {},       // { idx: true }
       selfScores: {},    // { idx: number } for 填空/计算 after submit
       submitted: false,
@@ -9454,16 +9863,20 @@ window.CHEM_KNOWLEDGE = {
   function submitExam() {
     if (!ui.exam || ui.exam.submitted) return;
     flushPendingInputs();
+    if (ui.examHandFullscreen) {
+      ui.examHandFullscreen = false;
+      document.body.classList.remove("scroll-locked");
+    }
     ui.exam.submitted = true;
     clearInterval(examInterval);
 
-    // 自动批改选择题与判断题；填空/计算默认先记待自评（如果留空记 0 分，写了字先给满分可一键调整）
+    // 自动批改选择题与判断题；填空/计算默认先记待自评（若留空记 0 分，写了文字或手写作答先给满分可一键调整）
     ui.exam.items.forEach((it, idx) => {
       const userAns = (ui.exam.answers[idx] || "").trim();
       if (it.q.type === "选择题" || it.q.type === "判断题") {
         ui.exam.selfScores[idx] = userAns === it.q.answer ? it.points : 0;
       } else {
-        ui.exam.selfScores[idx] = userAns ? it.points : 0;
+        ui.exam.selfScores[idx] = examItemHasAnswer(ui.exam, idx) ? it.points : 0;
       }
     });
 
@@ -9517,6 +9930,8 @@ window.CHEM_KNOWLEDGE = {
 
   function renderExamView() {
     activeExamInputFlush = null;
+    activeExamHandFlush = null;
+    activeExamHandRedraw = null;
     const wrap = document.getElementById("examContainer");
     if (!ui.exam) {
       wrap.innerHTML = `
@@ -9560,13 +9975,25 @@ window.CHEM_KNOWLEDGE = {
     }
 
     const ex = ui.exam;
+    if (!ex.handAnswers) ex.handAnswers = {};
     if (!ex.submitted) {
       startExamTicker();
       const it = ex.items[ex.currentIndex];
       const q = it.q;
       const userAns = ex.answers[ex.currentIndex] || "";
+      const examHandStrokes = ex.handAnswers[ex.currentIndex] || [];
       const isFlagged = !!ex.flagged[ex.currentIndex];
-      const doneCount = Object.keys(ex.answers).filter((k) => (ex.answers[k] || "").trim() !== "").length;
+      const doneCount = ex.items.filter((_, idx) => examItemHasAnswer(ex, idx)).length;
+
+      const exPrefs = Object.assign(
+        { tab: "hand", color: "#1E2923", sizeIdx: 0, bg: "lined", heightIdx: 0 },
+        state.handNotePrefs || {}
+      );
+      state.handNotePrefs = exPrefs;
+      const exSizes = [2.2, 4.0, 7.2];
+      const exSizeLabels = ["细", "中", "粗"];
+      const exHeights = [340, 480, 660];
+      const exBgLabels = { lined: "📃 横线", dot: "⠿ 点阵", plain: "⬜ 白纸" };
 
       let inputArea = "";
       if (q.type === "选择题" || q.type === "判断题") {
@@ -9583,15 +10010,59 @@ window.CHEM_KNOWLEDGE = {
           `</div>`;
       } else {
         inputArea = `
-          <textarea id="examSubjInput" class="exam-subj-input" placeholder="在此写下你的最终答案或演算关键步骤（可打开右侧 ✏️ 草稿纸演算）…">${userAns.replace(/</g, "&lt;")}</textarea>
-          <button id="btnExamScratch" class="action-btn gold" style="margin-bottom:12px;">✏️ 打开草稿纸演算</button>`;
+          <div class="exam-ans-header">
+            <div class="note-mode-tabs">
+              <button class="note-tab-btn ${ui.examAnsTab === "hand" ? "active" : ""}" data-exam-ans-tab="hand" type="button">
+                ✍️ 手写作答${examHandStrokes.length ? ` (${examHandStrokes.length}笔)` : ""}
+              </button>
+              <button class="note-tab-btn ${ui.examAnsTab === "text" ? "active" : ""}" data-exam-ans-tab="text" type="button">
+                ⌨️ 文字作答${userAns.trim() ? " ●" : ""}
+              </button>
+            </div>
+            <button id="btnExamScratch" class="pill-btn sm" type="button">✏️ 悬浮草稿纸</button>
+          </div>
+          <div id="examHandBox" class="hand-note-box ${ui.examAnsTab === "hand" ? "" : "hidden"} ${ui.examHandFullscreen ? "fullscreen" : ""}" style="margin-bottom:12px;">
+            <div class="hand-note-toolbar">
+              <div class="hn-colors">
+                <button class="hn-swatch ${exPrefs.color === "#1E2923" ? "active" : ""}" data-exhn-color="#1E2923" style="--sw:#1E2923" title="黑笔（深色自动转白）"></button>
+                <button class="hn-swatch ${exPrefs.color === "#C83E47" ? "active" : ""}" data-exhn-color="#C83E47" style="--sw:#C83E47" title="圣诞红"></button>
+                <button class="hn-swatch ${exPrefs.color === "#2563EB" ? "active" : ""}" data-exhn-color="#2563EB" style="--sw:#2563EB" title="墨蓝"></button>
+                <button class="hn-swatch ${exPrefs.color === "#2D6A4F" ? "active" : ""}" data-exhn-color="#2D6A4F" style="--sw:#2D6A4F" title="松柏绿"></button>
+              </div>
+              <button id="btnExHnPen" class="hn-btn active" type="button">✒️ 笔</button>
+              <button id="btnExHnSize" class="hn-btn" type="button">${exSizeLabels[exPrefs.sizeIdx]}</button>
+              <button id="btnExHnEraser" class="hn-btn" type="button">🧽 擦</button>
+              <button id="btnExHnPan" class="hn-btn" type="button" title="拖动画布（也支持随时双指拖动缩放）">✋ 拖动</button>
+              <button id="btnExHnUndo" class="hn-btn" type="button">↩️ 撤销</button>
+              <button id="btnExHnClear" class="hn-btn danger" type="button">🗑️ 清空</button>
+              <button id="btnExHnBg" class="hn-btn" type="button">${exBgLabels[exPrefs.bg] || "📃 横线"}</button>
+              <button id="btnExHnHeight" class="hn-btn" type="button" title="切换画板高度">↕ 加高</button>
+              <button id="btnExHnFullscreen" class="hn-btn" type="button">${ui.examHandFullscreen ? "⤡ 退出全屏" : "⤢ 全屏写"}</button>
+            </div>
+            <div id="exHnCanvasWrap" class="hn-canvas-wrap bg-${exPrefs.bg}" style="height:${exHeights[exPrefs.heightIdx] || 340}px;">
+              <canvas id="exHnCanvas" class="hn-canvas"></canvas>
+              <div id="exHnPlaceholder" class="hn-placeholder ${examHandStrokes.length ? "hidden" : ""}">
+                ✏️ 无限可拖动作答板：普通电容笔直接写解题步骤，双指或点「✋ 拖动」可自由拖移缩放（自动保存）
+              </div>
+              <div class="hn-hud" aria-label="作答画布导航">
+                <button id="btnExHnZoomOut" class="hn-hud-btn" type="button" title="缩小">－</button>
+                <button id="btnExHnZoomReset" class="hn-hud-btn hn-hud-zoom" type="button" title="重置缩放">100%</button>
+                <button id="btnExHnZoomIn" class="hn-hud-btn" type="button" title="放大">＋</button>
+                <button id="btnExHnMoreSpace" class="hn-hud-btn" type="button" title="向下移出新空白空间">⬇️ 向下新空间</button>
+                <button id="btnExHnCenter" class="hn-hud-btn" type="button" title="回到初始位置">📍 回原点</button>
+              </div>
+            </div>
+          </div>
+          <div id="examTextWrap" class="${ui.examAnsTab === "text" ? "" : "hidden"}">
+            <textarea id="examSubjInput" class="exam-subj-input" placeholder="在此输入你的最终答案或演算关键步骤…">${userAns.replace(/</g, "&lt;")}</textarea>
+          </div>`;
       }
 
       wrap.innerHTML = `
         <div class="exam-header-bar">
           <div>
             <strong>${ex.title}</strong>
-            <span style="margin-left:10px;font-size:13px;color:var(--text-secondary);">已答 ${doneCount} / ${ex.items.length} 题</span>
+            <span id="examDoneCountText" style="margin-left:10px;font-size:13px;color:var(--text-secondary);">已答 ${doneCount} / ${ex.items.length} 题</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <div class="exam-timer ${ex.remainingSec <= 600 ? "urgent" : ""}">⏱️ <span id="examTimerText">${formatSec(ex.remainingSec)}</span></div>
@@ -9625,7 +10096,7 @@ window.CHEM_KNOWLEDGE = {
             <div class="sheet-grid">
               ${ex.items
                 .map((_, idx) => {
-                  const hasA = (ex.answers[idx] || "").trim() !== "";
+                  const hasA = examItemHasAnswer(ex, idx);
                   const flg = !!ex.flagged[idx];
                   const cls = [flg ? "flagged" : hasA ? "done" : "", idx === ex.currentIndex ? "current" : ""].join(" ");
                   return `<button class="sheet-num ${cls}" data-sheet-idx="${idx}">${idx + 1}</button>`;
@@ -9643,6 +10114,19 @@ window.CHEM_KNOWLEDGE = {
           renderExamView();
         };
       });
+
+      wrap.querySelectorAll("[data-exam-ans-tab]").forEach((btn) => {
+        btn.onclick = () => {
+          flushPendingInputs();
+          ui.examAnsTab = btn.dataset.examAnsTab;
+          if (ui.examAnsTab !== "hand" && ui.examHandFullscreen) {
+            ui.examHandFullscreen = false;
+            document.body.classList.remove("scroll-locked");
+          }
+          renderExamView();
+        };
+      });
+
       const subj = document.getElementById("examSubjInput");
       if (subj) {
         let examSubjTimer = null;
@@ -9661,12 +10145,69 @@ window.CHEM_KNOWLEDGE = {
           ex.answers[examIdx] = subj.value;
           examSubjDirty = true;
           const cell = wrap.querySelector(`[data-sheet-idx="${examIdx}"]`);
-          if (cell && !ex.flagged[examIdx]) cell.classList.toggle("done", subj.value.trim() !== "");
+          if (cell && !ex.flagged[examIdx]) cell.classList.toggle("done", examItemHasAnswer(ex, examIdx));
+          const cntEl = document.getElementById("examDoneCountText");
+          if (cntEl) cntEl.textContent = `已答 ${ex.items.filter((_, i) => examItemHasAnswer(ex, i)).length} / ${ex.items.length} 题`;
+          const tabEl = wrap.querySelector('[data-exam-ans-tab="text"]');
+          if (tabEl) tabEl.textContent = `⌨️ 文字作答${subj.value.trim() ? " ●" : ""}`;
           clearTimeout(examSubjTimer);
           examSubjTimer = setTimeout(commitExamSubj, 300);
         };
         subj.onblur = commitExamSubj;
       }
+
+      if (q.type !== "选择题" && q.type !== "判断题" && ui.examAnsTab === "hand") {
+        const examIdx = ex.currentIndex;
+        const examBoard = mountInfiniteCanvasBoard({
+          canvas: document.getElementById("exHnCanvas"),
+          wrap: document.getElementById("exHnCanvasWrap"),
+          box: document.getElementById("examHandBox"),
+          placeholder: document.getElementById("exHnPlaceholder"),
+          prefs: exPrefs,
+          sizes: exSizes,
+          sizeLabels: exSizeLabels,
+          heights: exHeights,
+          bgLabels: exBgLabels,
+          initialStrokes: ex.handAnswers[examIdx] || [],
+          maxStrokes: 800,
+          clearConfirmText: "确定清空本题的手写作答吗？",
+          getFullscreen: () => ui.examHandFullscreen,
+          setFullscreen: (v) => { ui.examHandFullscreen = v; },
+          onPersist: (nextStrokes) => {
+            if (nextStrokes.length) ex.handAnswers[examIdx] = nextStrokes;
+            else delete ex.handAnswers[examIdx];
+            saveActiveExam(true);
+            const cell = wrap.querySelector(`[data-sheet-idx="${examIdx}"]`);
+            if (cell && !ex.flagged[examIdx]) cell.classList.toggle("done", examItemHasAnswer(ex, examIdx));
+            const cntEl = document.getElementById("examDoneCountText");
+            if (cntEl) cntEl.textContent = `已答 ${ex.items.filter((_, i) => examItemHasAnswer(ex, i)).length} / ${ex.items.length} 题`;
+            const tabEl = wrap.querySelector('[data-exam-ans-tab="hand"]');
+            if (tabEl) tabEl.textContent = `✍️ 手写作答${nextStrokes.length ? ` (${nextStrokes.length}笔)` : ""}`;
+          },
+          ids: {
+            colorAttr: "data-exhn-color",
+            pen: "btnExHnPen",
+            eraser: "btnExHnEraser",
+            pan: "btnExHnPan",
+            size: "btnExHnSize",
+            undo: "btnExHnUndo",
+            clear: "btnExHnClear",
+            bg: "btnExHnBg",
+            height: "btnExHnHeight",
+            fullscreen: "btnExHnFullscreen",
+            zoomIn: "btnExHnZoomIn",
+            zoomOut: "btnExHnZoomOut",
+            zoomReset: "btnExHnZoomReset",
+            moreSpace: "btnExHnMoreSpace",
+            center: "btnExHnCenter",
+          },
+        });
+        if (examBoard) {
+          activeExamHandRedraw = examBoard.redraw;
+          activeExamHandFlush = examBoard.flush;
+        }
+      }
+
       const scr = document.getElementById("btnExamScratch");
       if (scr) scr.onclick = () => openScratchpad();
       document.getElementById("btnFlagExamQ").onclick = () => {
@@ -9688,12 +10229,16 @@ window.CHEM_KNOWLEDGE = {
       });
       document.getElementById("btnSubmitExam").onclick = () => {
         flushPendingInputs();
-        const latestDone = Object.keys(ex.answers).filter((k) => (ex.answers[k] || "").trim() !== "").length;
+        const latestDone = ex.items.filter((_, idx) => examItemHasAnswer(ex, idx)).length;
         if (confirm(`确认交卷吗？当前已作答 ${latestDone}/${ex.items.length} 题。`)) submitExam();
       };
       document.getElementById("btnQuitExam").onclick = () => {
         if (confirm("确定退出本次模拟考？")) {
           clearInterval(examInterval);
+          if (ui.examHandFullscreen) {
+            ui.examHandFullscreen = false;
+            document.body.classList.remove("scroll-locked");
+          }
           ui.exam = null;
           state.activeExam = null;
           saveState();
@@ -9745,7 +10290,9 @@ window.CHEM_KNOWLEDGE = {
         ${ex.items
           .map((it, idx) => {
             const q = it.q;
-            const uAns = (ex.answers[idx] || "").trim() || "（未作答）";
+            const txtAns = (ex.answers[idx] || "").trim();
+            const handAns = (ex.handAnswers && ex.handAnswers[idx]) || [];
+            const uAns = txtAns || (handAns.length ? "（见下方手写作答）" : "（未作答）");
             const sc = ex.selfScores[idx] || 0;
             const isRight = sc >= it.points * 0.99;
             const isSubj = q.type === "填空题" || q.type === "计算题";
@@ -9760,6 +10307,7 @@ window.CHEM_KNOWLEDGE = {
                 </div>
                 <div class="q-stem" style="font-size:15.5px;">${renderRichText(q.question).replace(/\n/g, "<br>")}</div>
                 <div style="font-size:14px;margin-bottom:8px;"><strong>你的答案：</strong>${escapeUnsafeLt(uAns).replace(/\n/g, "<br>")}</div>
+                ${handAns.length ? `<div class="exam-review-hand-wrap"><canvas class="exam-review-hand-canvas" data-exam-hand-idx="${idx}"></canvas></div>` : ""}
                 <div class="answer-box" style="margin-top:6px;">
                   <div class="answer-title">✅ 参考答案</div>
                   <div class="answer-content" style="font-size:14.5px;">${renderRichText(q.answer)}</div>
@@ -9779,6 +10327,13 @@ window.CHEM_KNOWLEDGE = {
           })
           .join("")}
       </div>`;
+
+    requestAnimationFrame(() => {
+      wrap.querySelectorAll("[data-exam-hand-idx]").forEach((cv) => {
+        const idx = Number(cv.dataset.examHandIdx);
+        renderCompactStrokesPreview(cv, ex.handAnswers[idx]);
+      });
+    });
 
     document.getElementById("btnAddWrongBatch").onclick = () => {
       if (!rep.wrongIds.length) return;
@@ -11223,6 +11778,7 @@ window.CHEM_KNOWLEDGE = {
     if (ui.scratchOpen) redrawAllStrokes();
     if (activeHandNoteRedraw) activeHandNoteRedraw();
     if (activeStemRedraw) activeStemRedraw();
+    if (activeExamHandRedraw) activeExamHandRedraw();
   }
   function toggleSnow() {
     state.snow = !state.snow;
@@ -11461,6 +12017,7 @@ window.CHEM_KNOWLEDGE = {
     if (ui.scratchOpen) resizeScratchCanvas();
     if (activeHandNoteRedraw) activeHandNoteRedraw();
     if (activeStemRedraw) activeStemRedraw();
+    if (activeExamHandRedraw) activeExamHandRedraw();
   });
 
   // 退出页面、切换后台或刷新前强制落盘所有未保存的笔记、手写笔画、题号与模拟考进度
@@ -11519,7 +12076,7 @@ window.CHEM_KNOWLEDGE = {
   applyLoadedStateToUI(syncHadProgress);
   updateSaveBadge("ok");
 
-  // 异步从 IndexedDB 加载完整记录（含超出 localStorage 5MB 上限的手写笔记与题干圈画）
+  // 异步从 IndexedDB 加载完整记录（含超出 localStorage 5MB 上限的手写笔记、题干圈画与模考手写作答）
   idbGet(IDB_STATE_KEY).then((idbData) => {
     if (idbData && typeof idbData === "object") {
       const idbTs = Number(idbData.updatedAt || 0);
@@ -11530,8 +12087,9 @@ window.CHEM_KNOWLEDGE = {
           storageHealth.lastSavedAt = Math.max(storageHealth.lastSavedAt, idbTs);
           applyLoadedStateToUI(!syncHadProgress);
         } else {
-          // 补回 localStorage 核心镜像中省略的大容量手写笔记与题干圈画
+          // 补回 localStorage 核心镜像中省略的大容量手写笔记、题干圈画与模考手写作答
           let mergedExtra = false;
+          let mergedExamHand = false;
           if (idbData.handNotes && Object.keys(idbData.handNotes).length) {
             for (const [k, v] of Object.entries(idbData.handNotes)) {
               if ((!state.handNotes[k] || !state.handNotes[k].length) && Array.isArray(v) && v.length) {
@@ -11549,7 +12107,21 @@ window.CHEM_KNOWLEDGE = {
               }
             }
           }
+          if (idbData.activeExam && idbData.activeExam.handAnswers && state.activeExam) {
+            if (!state.activeExam.handAnswers) state.activeExam.handAnswers = {};
+            for (const [k, v] of Object.entries(idbData.activeExam.handAnswers)) {
+              if ((!state.activeExam.handAnswers[k] || !state.activeExam.handAnswers[k].length) && Array.isArray(v) && v.length) {
+                state.activeExam.handAnswers[k] = v;
+                if (ui.exam) {
+                  if (!ui.exam.handAnswers) ui.exam.handAnswers = {};
+                  ui.exam.handAnswers[k] = v;
+                }
+                mergedExamHand = true;
+              }
+            }
+          }
           if (mergedExtra && ui.view === "study") renderCurrentQuestion();
+          if (mergedExamHand && ui.view === "exam") renderExamView();
         }
       } else {
         // 用户在首帧已产生操作，仅安全补回未改动题目的手写笔记与题干圈画

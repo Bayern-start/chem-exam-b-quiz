@@ -1012,6 +1012,19 @@ button {
 .q-stem-stage.marks-hidden .stem-draw-canvas {
   opacity: 0;
 }
+.exp-draw-bar {
+  margin: 8px 0 6px;
+}
+.q-stem-stage.exp-mark-stage {
+  margin: 0 -6px;
+  padding: 8px 6px;
+}
+.exp-mark-stage.drawing-active {
+  background: rgba(184, 59, 68, 0.045);
+}
+[data-theme="dark"] .exp-mark-stage.drawing-active {
+  background: rgba(226, 109, 118, 0.09);
+}
 
 /* 化学数据表 & 电子轨道框图 */
 .question-card table,
@@ -7791,6 +7804,8 @@ window.CHEM_KNOWLEDGE = {
       handNotePrefs: { tab: "hand", color: "#1E2923", sizeIdx: 0, bg: "lined", heightIdx: 0 },
       stemMarks: {},       // { [qid]: [ { m:'pen'|'hl'|'eraser', c:'#D63B47', s:2.8, p:[[nx,ny],...] } ] } (归一化 0..1000 坐标)
       stemDrawPrefs: { mode: "pen", color: "#D63B47", sizeIdx: 0, visible: true },
+      expMarks: {},        // { [qid]: [ { m:'pen'|'hl'|'eraser', c:'#D63B47', s:2.8, p:[[nx,ny],...] } ] } (答案与解析圈画，归一化 0..1000 坐标)
+      expDrawPrefs: { mode: "pen", color: "#D63B47", sizeIdx: 0, visible: true },
       streak: 0,
       bestStreak: 0,
       celebratedChapters: {},
@@ -7805,7 +7820,8 @@ window.CHEM_KNOWLEDGE = {
     const hasTxt = !!(state.notes[qid] && state.notes[qid].trim());
     const hasHand = !!(state.handNotes && state.handNotes[qid] && state.handNotes[qid].length > 0);
     const hasStem = !!(state.stemMarks && state.stemMarks[qid] && state.stemMarks[qid].length > 0);
-    return hasTxt || hasHand || hasStem;
+    const hasExp = !!(state.expMarks && state.expMarks[qid] && state.expMarks[qid].length > 0);
+    return hasTxt || hasHand || hasStem || hasExp;
   }
 
   const storageHealth = {
@@ -7924,6 +7940,12 @@ window.CHEM_KNOWLEDGE = {
     } catch {
       keepStem = {};
     }
+    let keepExp = st.expMarks || {};
+    try {
+      if (JSON.stringify(keepExp).length > 600_000) keepExp = {};
+    } catch {
+      keepExp = {};
+    }
     let keepExam = st.activeExam || null;
     if (keepExam && keepExam.handAnswers) {
       try {
@@ -7934,7 +7956,7 @@ window.CHEM_KNOWLEDGE = {
         keepExam = Object.assign({}, keepExam, { handAnswers: {} });
       }
     }
-    const core = Object.assign({}, st, { handNotes: {}, stemMarks: keepStem, activeExam: keepExam });
+    const core = Object.assign({}, st, { handNotes: {}, stemMarks: keepStem, expMarks: keepExp, activeExam: keepExam });
     return core;
   }
 
@@ -7963,6 +7985,9 @@ window.CHEM_KNOWLEDGE = {
     }
     if ((!base.stemMarks || !Object.keys(base.stemMarks).length) && legacyObj.stemMarks && Object.keys(legacyObj.stemMarks).length) {
       base.stemMarks = legacyObj.stemMarks;
+    }
+    if ((!base.expMarks || !Object.keys(base.expMarks).length) && legacyObj.expMarks && Object.keys(legacyObj.expMarks).length) {
+      base.expMarks = legacyObj.expMarks;
     }
     return base;
   }
@@ -8072,6 +8097,7 @@ window.CHEM_KNOWLEDGE = {
   let activeExamHandFlush = null;
   let activeHandStrokeFlush = null;
   let activeStemStrokeFlush = null;
+  let activeExpStrokeFlush = null;
   let activeExamHandRedraw = null;
   function flushPendingInputs() {
     if (typeof activeNoteFlush === "function") activeNoteFlush();
@@ -8079,6 +8105,7 @@ window.CHEM_KNOWLEDGE = {
     if (typeof activeExamHandFlush === "function") activeExamHandFlush();
     if (typeof activeHandStrokeFlush === "function") activeHandStrokeFlush();
     if (typeof activeStemStrokeFlush === "function") activeStemStrokeFlush();
+    if (typeof activeExpStrokeFlush === "function") activeExpStrokeFlush();
   }
 
   // 运行时 UI 状态
@@ -8098,6 +8125,7 @@ window.CHEM_KNOWLEDGE = {
     sessionAnswered: {},       // 本轮选择/判断作答记录 { [qid]: chosenKey }
     redoOverride: {},          // 用户点击「重做本题」后的临时覆盖 { [qid]: true }
     stemDrawActive: false,     // 是否开启题干圈画模式（跨题保持，普通电容笔直接写）
+    expDrawActive: false,      // 是否开启解析圈画模式（跨题保持，普通电容笔直接写）
     activeTool: null,          // null | 'sop' | 'constants' | 'calc'
     scratchOpen: false,
     handNoteFullscreen: false,
@@ -8863,25 +8891,99 @@ window.CHEM_KNOWLEDGE = {
       }
     }
 
-    // 答案解析 + 填空/计算自评三按钮
+    const hnSizes = [2.2, 4.0, 7.2];
+    const hnSizeLabels = ["细", "中", "粗"];
+    const hnHeights = [340, 480, 660];
+    const hnBgLabels = { lined: "📃 横线", dot: "⠿ 点阵", plain: "⬜ 白纸" };
+
+    const stemStrokes = (state.stemMarks && state.stemMarks[qid]) || [];
+    const sdPrefs = Object.assign(
+      { mode: "pen", color: "#D63B47", sizeIdx: 0, visible: true },
+      state.stemDrawPrefs || {}
+    );
+    state.stemDrawPrefs = sdPrefs;
+
+    const expStrokes = (state.expMarks && state.expMarks[qid]) || [];
+    const edPrefs = Object.assign(
+      { mode: "pen", color: "#D63B47", sizeIdx: 0, visible: true },
+      state.expDrawPrefs || {}
+    );
+    state.expDrawPrefs = edPrefs;
+
+    const overlaySizeLabels = ["细", "粗"];
+
+    function buildOverlayToolsHtml(isActive, prefs, strokeCount, ids, colorAttr, idleHint) {
+      if (isActive) {
+        return `<div class="stem-draw-tools">
+             <button class="stem-swatch ${prefs.color === "#1E2923" ? "active" : ""}" data-${colorAttr}="#1E2923" style="--sw:#1E2923" title="黑笔（深色自动转白）"></button>
+             <button class="stem-swatch ${prefs.color === "#D63B47" ? "active" : ""}" data-${colorAttr}="#D63B47" style="--sw:#D63B47" title="批注红"></button>
+             <button class="stem-swatch ${prefs.color === "#F5B700" ? "active" : ""}" data-${colorAttr}="#F5B700" style="--sw:#F5B700" title="荧光黄"></button>
+             <button class="stem-swatch ${prefs.color === "#2563EB" ? "active" : ""}" data-${colorAttr}="#2563EB" style="--sw:#2563EB" title="墨蓝"></button>
+             <button class="stem-swatch ${prefs.color === "#2D6A4F" ? "active" : ""}" data-${colorAttr}="#2D6A4F" style="--sw:#2D6A4F" title="松柏绿"></button>
+             <button id="${ids.pen}" class="stem-tool-btn ${prefs.mode === "pen" ? "active" : ""}" type="button">✒️ 笔</button>
+             <button id="${ids.hl}" class="stem-tool-btn ${prefs.mode === "hl" ? "active" : ""}" type="button">🖍️ 荧光</button>
+             <button id="${ids.eraser}" class="stem-tool-btn ${prefs.mode === "eraser" ? "active" : ""}" type="button">🧽 擦</button>
+             <button id="${ids.size}" class="stem-tool-btn" type="button">${overlaySizeLabels[prefs.sizeIdx] || "细"}</button>
+             <button id="${ids.undo}" class="stem-tool-btn" type="button">↩️ 撤销</button>
+             <button id="${ids.clear}" class="stem-tool-btn danger" type="button">🗑️ 清空</button>
+             <button id="${ids.visible}" class="stem-tool-btn" type="button">${prefs.visible === false ? "👁️ 显示" : "🙈 隐藏"}</button>
+           </div>`;
+      }
+      if (strokeCount) {
+        return `<div class="stem-draw-tools">
+             <button id="${ids.visible}" class="stem-tool-btn" type="button">${prefs.visible === false ? "👁️ 显示批注" : "🙈 暂隐批注"}</button>
+             <button id="${ids.clear}" class="stem-tool-btn danger" type="button">🗑️ 清空</button>
+           </div>`;
+      }
+      return `<span class="stem-mark-hint">${idleHint}</span>`;
+    }
+
+    // 答案解析（支持直接绘画/写字/荧光标记并持久化）+ 填空/计算自评三按钮
     let ansHtml = "";
     if (showAns) {
       const canRedo = ui.mode === "practice" && isChoiceOrJudge && chosen !== undefined;
+      const expToolsHtml = buildOverlayToolsHtml(
+        ui.expDrawActive,
+        edPrefs,
+        expStrokes.length,
+        {
+          pen: "btnEdPen",
+          hl: "btnEdHl",
+          eraser: "btnEdEraser",
+          size: "btnEdSize",
+          undo: "btnEdUndo",
+          clear: "btnEdClear",
+          visible: "btnEdVisible",
+        },
+        "ed-color",
+        "点左侧开关可在答案与解析上圈画写字并自动保存"
+      );
       ansHtml = `
         <div class="answer-box">
           <div class="answer-head-row">
             <div class="answer-title">✅ 参考答案${chosen !== undefined ? ` <span style="font-weight:600;font-size:12.5px;color:var(--text-muted);">（你的选择：${chosen}）</span>` : ""}</div>
             ${canRedo ? `<button id="btnRedoQuestion" class="btn-redo-q" type="button">🔄 重做本题</button>` : ""}
           </div>
-          <div class="answer-content">${renderRichText(q.answer)}</div>
-          ${
-            q.explanation
-              ? `<div class="explanation-box">
-                  <div class="explanation-title">💡 详细解析</div>
-                  <div class="explanation-content">${renderRichText(q.explanation)}</div>
-                </div>`
-              : ""
-          }
+          <div class="stem-draw-bar exp-draw-bar">
+            <div class="stem-draw-left">
+              <button id="btnExpDrawToggle" class="stem-toggle-btn ${ui.expDrawActive ? "active" : ""}" type="button">
+                ${ui.expDrawActive ? "🖍️ 圈画中 · 点此关闭" : "🖍️ 解析圈画"}<span id="expCountTag">${expStrokes.length ? ` (${expStrokes.length}笔)` : ""}</span>
+              </button>
+            </div>
+            ${expToolsHtml}
+          </div>
+          <div id="expStage" class="q-stem-stage exp-mark-stage ${ui.expDrawActive ? "drawing-active" : ""} ${edPrefs.visible === false ? "marks-hidden" : ""}">
+            <div class="answer-content">${renderRichText(q.answer)}</div>
+            ${
+              q.explanation
+                ? `<div class="explanation-box">
+                    <div class="explanation-title">💡 详细解析</div>
+                    <div class="explanation-content">${renderRichText(q.explanation)}</div>
+                  </div>`
+                : ""
+            }
+            <canvas id="expDrawCanvas" class="stem-draw-canvas"></canvas>
+          </div>
         </div>`;
 
       if ((q.type === "填空题" || q.type === "计算题") && ui.mode !== "recite") {
@@ -8894,47 +8996,37 @@ window.CHEM_KNOWLEDGE = {
       }
     }
 
-    const hnSizes = [2.2, 4.0, 7.2];
-    const hnSizeLabels = ["细", "中", "粗"];
-    const hnHeights = [340, 480, 660];
-    const hnBgLabels = { lined: "📃 横线", dot: "⠿ 点阵", plain: "⬜ 白纸" };
-
-    const stemStrokes = (state.stemMarks && state.stemMarks[qid]) || [];
-    const sdPrefs = Object.assign(
-      { mode: "pen", color: "#D63B47", sizeIdx: 0, visible: true },
-      state.stemDrawPrefs || {}
-    );
-    state.stemDrawPrefs = sdPrefs;
-    const sdSizeLabels = ["细", "粗"];
-
     activeNoteFlush = null;
     activeHandStrokeFlush = null;
     activeStemStrokeFlush = null;
+    activeExpStrokeFlush = null;
+    activeStemRedraw = null;
+    activeExpRedraw = null;
     if (activeStemResizeObserver) {
       activeStemResizeObserver.disconnect();
       activeStemResizeObserver = null;
     }
+    if (activeExpResizeObserver) {
+      activeExpResizeObserver.disconnect();
+      activeExpResizeObserver = null;
+    }
 
-    const stemToolsHtml = ui.stemDrawActive
-      ? `<div class="stem-draw-tools">
-           <button class="stem-swatch ${sdPrefs.color === "#D63B47" ? "active" : ""}" data-sd-color="#D63B47" style="--sw:#D63B47" title="批注红"></button>
-           <button class="stem-swatch ${sdPrefs.color === "#F5B700" ? "active" : ""}" data-sd-color="#F5B700" style="--sw:#F5B700" title="荧光黄"></button>
-           <button class="stem-swatch ${sdPrefs.color === "#2563EB" ? "active" : ""}" data-sd-color="#2563EB" style="--sw:#2563EB" title="墨蓝"></button>
-           <button class="stem-swatch ${sdPrefs.color === "#2D6A4F" ? "active" : ""}" data-sd-color="#2D6A4F" style="--sw:#2D6A4F" title="松柏绿"></button>
-           <button id="btnSdPen" class="stem-tool-btn ${sdPrefs.mode === "pen" ? "active" : ""}" type="button">✒️ 笔</button>
-           <button id="btnSdHl" class="stem-tool-btn ${sdPrefs.mode === "hl" ? "active" : ""}" type="button">🖍️ 荧光</button>
-           <button id="btnSdEraser" class="stem-tool-btn ${sdPrefs.mode === "eraser" ? "active" : ""}" type="button">🧽 擦</button>
-           <button id="btnSdSize" class="stem-tool-btn" type="button">${sdSizeLabels[sdPrefs.sizeIdx] || "细"}</button>
-           <button id="btnSdUndo" class="stem-tool-btn" type="button">↩️ 撤销</button>
-           <button id="btnSdClear" class="stem-tool-btn danger" type="button">🗑️ 清空</button>
-           <button id="btnSdVisible" class="stem-tool-btn" type="button">${sdPrefs.visible === false ? "👁️ 显示" : "🙈 隐藏"}</button>
-         </div>`
-      : stemStrokes.length
-        ? `<div class="stem-draw-tools">
-             <button id="btnSdVisible" class="stem-tool-btn" type="button">${sdPrefs.visible === false ? "👁️ 显示批注" : "🙈 暂隐批注"}</button>
-             <button id="btnSdClear" class="stem-tool-btn danger" type="button">🗑️ 清空</button>
-           </div>`
-        : `<span class="stem-mark-hint">点左侧开关可用普通电容笔直接在题干圈画并自动保存</span>`;
+    const stemToolsHtml = buildOverlayToolsHtml(
+      ui.stemDrawActive,
+      sdPrefs,
+      stemStrokes.length,
+      {
+        pen: "btnSdPen",
+        hl: "btnSdHl",
+        eraser: "btnSdEraser",
+        size: "btnSdSize",
+        undo: "btnSdUndo",
+        clear: "btnSdClear",
+        visible: "btnSdVisible",
+      },
+      "sd-color",
+      "点左侧开关可用普通电容笔直接在题干圈画并自动保存"
+    );
 
     card.innerHTML = `
       ${CARD_HOLLY_SVG}
@@ -9015,8 +9107,9 @@ window.CHEM_KNOWLEDGE = {
         </div>
       </div>`;
 
-    // 初始化题干直接圈画批注层
+    // 初始化题干与解析直接圈画批注层
     initStemAnnotation(qid);
+    if (showAns) initExpAnnotation(qid);
 
     // 绑定「重做本题」按钮
     const redoBtn = document.getElementById("btnRedoQuestion");
@@ -9131,10 +9224,12 @@ window.CHEM_KNOWLEDGE = {
   }
 
   // ------------------------------------------------------------------------
-  // 5a. 题干直接圈画批注层（兼容普通电容笔 / 手指 / 鼠标，归一化矢量持久化）
+  // 5a. 题干 & 解析直接圈画批注层（兼容普通电容笔 / 手指 / 鼠标，归一化矢量持久化）
   // ------------------------------------------------------------------------
   let activeStemRedraw = null;
   let activeStemResizeObserver = null;
+  let activeExpRedraw = null;
+  let activeExpResizeObserver = null;
 
   function drawStemStroke(ctx, st, cw, ch) {
     const pts = st.p;
@@ -9184,31 +9279,48 @@ window.CHEM_KNOWLEDGE = {
     ctx.restore();
   }
 
-  function initStemAnnotation(qid) {
-    const stage = document.getElementById("stemStage");
-    const canvas = document.getElementById("stemDrawCanvas");
-    const toggleBtn = document.getElementById("btnStemDrawToggle");
+  function mountOverlayAnnotation(cfg) {
+    const {
+      qid,
+      marksKey,
+      prefsKey,
+      activeKey,
+      stageId,
+      canvasId,
+      toggleBtnId,
+      countTagId,
+      colorAttr,
+      colorDatasetKey,
+      ids,
+      clearConfirmText,
+      setRedraw,
+      setResizeObserver,
+      setFlush,
+    } = cfg;
+    const stage = document.getElementById(stageId);
+    const canvas = document.getElementById(canvasId);
+    const toggleBtn = document.getElementById(toggleBtnId);
     if (!stage || !canvas || !toggleBtn) return;
 
     const ctx = canvas.getContext("2d");
-    if (!state.stemMarks) state.stemMarks = {};
-    const prefs = state.stemDrawPrefs;
-    const sdSizes = [2.8, 4.8];
-    const sdSizeLabels = ["细", "粗"];
-    let strokes = state.stemMarks[qid] ? state.stemMarks[qid].slice() : [];
+    if (!state[marksKey]) state[marksKey] = {};
+    const prefs = state[prefsKey];
+    const penSizes = [2.8, 4.8];
+    const sizeLabels = ["细", "粗"];
+    let strokes = state[marksKey][qid] ? state[marksKey][qid].slice() : [];
     let drawing = false;
     let curStroke = null;
     let cw = 1;
     let ch = 1;
 
     function updateCountTag() {
-      const tag = document.getElementById("stemCountTag");
+      const tag = document.getElementById(countTagId);
       if (tag) tag.textContent = strokes.length ? ` (${strokes.length}笔)` : "";
     }
 
-    function persistStemMarks() {
-      if (strokes.length) state.stemMarks[qid] = strokes;
-      else delete state.stemMarks[qid];
+    function persistMarks() {
+      if (strokes.length) state[marksKey][qid] = strokes;
+      else delete state[marksKey][qid];
       saveState();
       updateCountTag();
     }
@@ -9230,11 +9342,12 @@ window.CHEM_KNOWLEDGE = {
       redrawAll();
     }
 
-    activeStemRedraw = resizeAndRedraw;
+    setRedraw(resizeAndRedraw);
     requestAnimationFrame(resizeAndRedraw);
     if (typeof ResizeObserver === "function") {
-      activeStemResizeObserver = new ResizeObserver(() => resizeAndRedraw());
-      activeStemResizeObserver.observe(stage);
+      const ro = new ResizeObserver(() => resizeAndRedraw());
+      ro.observe(stage);
+      setResizeObserver(ro);
     }
 
     function toNorm(e) {
@@ -9246,23 +9359,23 @@ window.CHEM_KNOWLEDGE = {
       return [Math.round(nx * 10) / 10, Math.round(ny * 10) / 10];
     }
 
-    function endStemStroke() {
+    function endStroke() {
       if (!drawing) return;
       drawing = false;
       if (curStroke && curStroke.p.length) {
         strokes.push(curStroke);
         if (strokes.length > 150) strokes.shift();
         curStroke = null;
-        persistStemMarks();
+        persistMarks();
         redrawAll();
       } else {
         curStroke = null;
       }
     }
-    activeStemStrokeFlush = endStemStroke;
+    setFlush(endStroke);
 
     canvas.addEventListener("pointerdown", (e) => {
-      if (!ui.stemDrawActive) return;
+      if (!ui[activeKey]) return;
       if (e.isPrimary === false) return;
       e.preventDefault();
       e.stopPropagation();
@@ -9277,7 +9390,7 @@ window.CHEM_KNOWLEDGE = {
       curStroke = {
         m: prefs.mode || "pen",
         c: prefs.color || "#D63B47",
-        s: sdSizes[prefs.sizeIdx] || 2.8,
+        s: penSizes[prefs.sizeIdx] || 2.8,
         p: [pt],
       };
       redrawAll();
@@ -9298,27 +9411,27 @@ window.CHEM_KNOWLEDGE = {
       redrawAll();
     });
 
-    canvas.addEventListener("pointerup", endStemStroke);
-    canvas.addEventListener("pointercancel", endStemStroke);
+    canvas.addEventListener("pointerup", endStroke);
+    canvas.addEventListener("pointercancel", endStroke);
     // 兼容普通电容笔（iPad Safari 触发 touch 事件）：单指/电容笔圈画时阻止滚动、长按选字与放大镜
     canvas.addEventListener("touchstart", (e) => {
-      if (ui.stemDrawActive && e.touches.length === 1) e.preventDefault();
+      if (ui[activeKey] && e.touches.length === 1) e.preventDefault();
     }, { passive: false });
     canvas.addEventListener("touchmove", (e) => {
-      if (ui.stemDrawActive && e.touches.length === 1) e.preventDefault();
+      if (ui[activeKey] && e.touches.length === 1) e.preventDefault();
     }, { passive: false });
     canvas.addEventListener("touchend", (e) => {
-      if (ui.stemDrawActive) e.preventDefault();
+      if (ui[activeKey]) e.preventDefault();
     }, { passive: false });
     canvas.addEventListener("contextmenu", (e) => {
-      if (ui.stemDrawActive) e.preventDefault();
+      if (ui[activeKey]) e.preventDefault();
     });
 
     // 工具栏交互
     toggleBtn.onclick = () => {
-      endStemStroke();
-      ui.stemDrawActive = !ui.stemDrawActive;
-      if (ui.stemDrawActive && prefs.visible === false) {
+      endStroke();
+      ui[activeKey] = !ui[activeKey];
+      if (ui[activeKey] && prefs.visible === false) {
         prefs.visible = true;
         saveState({ silent: true });
       }
@@ -9326,10 +9439,10 @@ window.CHEM_KNOWLEDGE = {
     };
 
     const cardEl = document.getElementById("questionCard");
-    cardEl.querySelectorAll("[data-sd-color]").forEach((btn) => {
+    cardEl.querySelectorAll(`[data-${colorAttr}]`).forEach((btn) => {
       btn.onclick = () => {
-        prefs.color = btn.dataset.sdColor;
-        // 选荧光黄时自动切荧光笔，选红/蓝/绿且当前是橡皮时切回笔
+        prefs.color = btn.dataset[colorDatasetKey];
+        // 选荧光黄时自动切荧光笔，选其他颜色且当前是橡皮/荧光笔时切回笔
         if (prefs.color === "#F5B700") prefs.mode = "hl";
         else if (prefs.mode === "eraser" || prefs.mode === "hl") prefs.mode = "pen";
         saveState({ silent: true });
@@ -9337,53 +9450,109 @@ window.CHEM_KNOWLEDGE = {
       };
     });
 
-    const btnPen = document.getElementById("btnSdPen");
+    const btnPen = document.getElementById(ids.pen);
     if (btnPen) btnPen.onclick = () => {
       prefs.mode = "pen";
       if (prefs.color === "#F5B700") prefs.color = "#D63B47";
       saveState({ silent: true });
       renderCurrentQuestion();
     };
-    const btnHl = document.getElementById("btnSdHl");
+    const btnHl = document.getElementById(ids.hl);
     if (btnHl) btnHl.onclick = () => {
       prefs.mode = "hl";
       prefs.color = "#F5B700";
       saveState({ silent: true });
       renderCurrentQuestion();
     };
-    const btnEraser = document.getElementById("btnSdEraser");
+    const btnEraser = document.getElementById(ids.eraser);
     if (btnEraser) btnEraser.onclick = () => {
       prefs.mode = "eraser";
       saveState({ silent: true });
       renderCurrentQuestion();
     };
-    const btnSize = document.getElementById("btnSdSize");
+    const btnSize = document.getElementById(ids.size);
     if (btnSize) btnSize.onclick = (e) => {
-      prefs.sizeIdx = (prefs.sizeIdx + 1) % sdSizes.length;
+      prefs.sizeIdx = (prefs.sizeIdx + 1) % penSizes.length;
       saveState({ silent: true });
-      e.currentTarget.textContent = sdSizeLabels[prefs.sizeIdx];
+      e.currentTarget.textContent = sizeLabels[prefs.sizeIdx];
     };
-    const btnUndo = document.getElementById("btnSdUndo");
+    const btnUndo = document.getElementById(ids.undo);
     if (btnUndo) btnUndo.onclick = () => {
       if (!strokes.length) return;
       strokes.pop();
-      persistStemMarks();
+      persistMarks();
       redrawAll();
     };
-    const btnClear = document.getElementById("btnSdClear");
+    const btnClear = document.getElementById(ids.clear);
     if (btnClear) btnClear.onclick = () => {
       if (!strokes.length) return;
-      if (!confirm("确定清空本题题干上的所有圈画吗？")) return;
+      if (!confirm(clearConfirmText)) return;
       strokes = [];
-      persistStemMarks();
+      persistMarks();
       renderCurrentQuestion();
     };
-    const btnVis = document.getElementById("btnSdVisible");
+    const btnVis = document.getElementById(ids.visible);
     if (btnVis) btnVis.onclick = () => {
       prefs.visible = prefs.visible === false ? true : false;
       saveState({ silent: true });
       renderCurrentQuestion();
     };
+  }
+
+  function initStemAnnotation(qid) {
+    mountOverlayAnnotation({
+      qid,
+      marksKey: "stemMarks",
+      prefsKey: "stemDrawPrefs",
+      activeKey: "stemDrawActive",
+      stageId: "stemStage",
+      canvasId: "stemDrawCanvas",
+      toggleBtnId: "btnStemDrawToggle",
+      countTagId: "stemCountTag",
+      colorAttr: "sd-color",
+      colorDatasetKey: "sdColor",
+      ids: {
+        pen: "btnSdPen",
+        hl: "btnSdHl",
+        eraser: "btnSdEraser",
+        size: "btnSdSize",
+        undo: "btnSdUndo",
+        clear: "btnSdClear",
+        visible: "btnSdVisible",
+      },
+      clearConfirmText: "确定清空本题题干上的所有圈画吗？",
+      setRedraw: (fn) => { activeStemRedraw = fn; },
+      setResizeObserver: (ro) => { activeStemResizeObserver = ro; },
+      setFlush: (fn) => { activeStemStrokeFlush = fn; },
+    });
+  }
+
+  function initExpAnnotation(qid) {
+    mountOverlayAnnotation({
+      qid,
+      marksKey: "expMarks",
+      prefsKey: "expDrawPrefs",
+      activeKey: "expDrawActive",
+      stageId: "expStage",
+      canvasId: "expDrawCanvas",
+      toggleBtnId: "btnExpDrawToggle",
+      countTagId: "expCountTag",
+      colorAttr: "ed-color",
+      colorDatasetKey: "edColor",
+      ids: {
+        pen: "btnEdPen",
+        hl: "btnEdHl",
+        eraser: "btnEdEraser",
+        size: "btnEdSize",
+        undo: "btnEdUndo",
+        clear: "btnEdClear",
+        visible: "btnEdVisible",
+      },
+      clearConfirmText: "确定清空本题答案与解析上的所有圈画吗？",
+      setRedraw: (fn) => { activeExpRedraw = fn; },
+      setResizeObserver: (ro) => { activeExpResizeObserver = ro; },
+      setFlush: (fn) => { activeExpStrokeFlush = fn; },
+    });
   }
 
   // ------------------------------------------------------------------------
@@ -12061,6 +12230,7 @@ window.CHEM_KNOWLEDGE = {
     if (ui.scratchOpen) redrawAllStrokes();
     if (activeHandNoteRedraw) activeHandNoteRedraw();
     if (activeStemRedraw) activeStemRedraw();
+    if (activeExpRedraw) activeExpRedraw();
     if (activeExamHandRedraw) activeExamHandRedraw();
   }
   function toggleSnow() {
@@ -12079,7 +12249,11 @@ window.CHEM_KNOWLEDGE = {
     const doneCnt = Object.keys(state.progress || {}).length;
     const wrongCnt = Object.values(state.progress || {}).filter((r) => r && r.status === "wrong").length;
     const handCnt = Object.keys(state.handNotes || {}).filter((k) => state.handNotes[k]?.length).length;
-    const stemCnt = Object.keys(state.stemMarks || {}).filter((k) => state.stemMarks[k]?.length).length;
+    const markedQids = new Set([
+      ...Object.keys(state.stemMarks || {}).filter((k) => state.stemMarks[k]?.length),
+      ...Object.keys(state.expMarks || {}).filter((k) => state.expMarks[k]?.length),
+    ]);
+    const markCnt = markedQids.size;
     const txtCnt = Object.keys(state.notes || {}).filter((k) => state.notes[k]?.trim()).length;
     let approxKB = 0;
     try {
@@ -12104,7 +12278,7 @@ window.CHEM_KNOWLEDGE = {
     box.innerHTML = `
       <div class="diag-row"><span>IndexedDB 大容量存储</span>${idbBadge}</div>
       <div class="diag-row"><span>localStorage 轻量镜像</span>${lsBadge}</div>
-      <div class="diag-row"><span>已存记录统计</span><strong>已做 ${doneCnt} 题 · 错题 ${wrongCnt} · 圈画 ${stemCnt} · 笔记 ${txtCnt + handCnt}</strong></div>
+      <div class="diag-row"><span>已存记录统计</span><strong>已做 ${doneCnt} 题 · 错题 ${wrongCnt} · 圈画 ${markCnt} · 笔记 ${txtCnt + handCnt}</strong></div>
       <div class="diag-row"><span>当前数据体积 / 最近保存</span><span>约 ${approxKB} KB · ${lastTime}</span></div>
       ${restricted ? `<div style="color:var(--berry);font-weight:700;margin-top:2px;">⚠️ 当前环境禁止持久化存储，退出后记录会丢失，请立即使用下方导出或复制备份！</div>` : ""}
     `;
@@ -12300,6 +12474,7 @@ window.CHEM_KNOWLEDGE = {
     if (ui.scratchOpen) resizeScratchCanvas();
     if (activeHandNoteRedraw) activeHandNoteRedraw();
     if (activeStemRedraw) activeStemRedraw();
+    if (activeExpRedraw) activeExpRedraw();
     if (activeExamHandRedraw) activeExamHandRedraw();
   });
 
@@ -12355,22 +12530,29 @@ window.CHEM_KNOWLEDGE = {
   const syncHadProgress =
     Object.keys(state.progress || {}).length > 0 ||
     Object.keys(state.stemMarks || {}).length > 0 ||
+    Object.keys(state.expMarks || {}).length > 0 ||
     !!state.activeExam;
   applyLoadedStateToUI(syncHadProgress);
   updateSaveBadge("ok");
 
-  // 异步从 IndexedDB 加载完整记录（含超出 localStorage 5MB 上限的手写笔记、题干圈画与模考手写作答）
+  // 异步从 IndexedDB 加载完整记录（含超出 localStorage 5MB 上限的手写笔记、题干/解析圈画与模考手写作答）
   idbGet(IDB_STATE_KEY).then((idbData) => {
     if (idbData && typeof idbData === "object") {
       const idbTs = Number(idbData.updatedAt || 0);
       const curTs = Number(state.updatedAt || 0);
       if (localMutationCount === 0) {
-        if (idbTs > curTs || (!syncHadProgress && (Object.keys(idbData.progress || {}).length > 0 || Object.keys(idbData.stemMarks || {}).length > 0))) {
+        if (
+          idbTs > curTs ||
+          (!syncHadProgress &&
+            (Object.keys(idbData.progress || {}).length > 0 ||
+              Object.keys(idbData.stemMarks || {}).length > 0 ||
+              Object.keys(idbData.expMarks || {}).length > 0))
+        ) {
           state = Object.assign(defaultState(), idbData);
           storageHealth.lastSavedAt = Math.max(storageHealth.lastSavedAt, idbTs);
           applyLoadedStateToUI(!syncHadProgress);
         } else {
-          // 补回 localStorage 核心镜像中省略的大容量手写笔记、题干圈画与模考手写作答
+          // 补回 localStorage 核心镜像中省略的大容量手写笔记、题干/解析圈画与模考手写作答
           let mergedExtra = false;
           let mergedExamHand = false;
           if (idbData.handNotes && Object.keys(idbData.handNotes).length) {
@@ -12386,6 +12568,15 @@ window.CHEM_KNOWLEDGE = {
             for (const [k, v] of Object.entries(idbData.stemMarks)) {
               if ((!state.stemMarks[k] || !state.stemMarks[k].length) && Array.isArray(v) && v.length) {
                 state.stemMarks[k] = v;
+                mergedExtra = true;
+              }
+            }
+          }
+          if (idbData.expMarks && Object.keys(idbData.expMarks).length) {
+            if (!state.expMarks) state.expMarks = {};
+            for (const [k, v] of Object.entries(idbData.expMarks)) {
+              if ((!state.expMarks[k] || !state.expMarks[k].length) && Array.isArray(v) && v.length) {
+                state.expMarks[k] = v;
                 mergedExtra = true;
               }
             }
@@ -12407,7 +12598,7 @@ window.CHEM_KNOWLEDGE = {
           if (mergedExamHand && ui.view === "exam") renderExamView();
         }
       } else {
-        // 用户在首帧已产生操作，仅安全补回未改动题目的手写笔记与题干圈画
+        // 用户在首帧已产生操作，仅安全补回未改动题目的手写笔记与题干/解析圈画
         let backfilled = false;
         if (idbData.handNotes && Object.keys(idbData.handNotes).length) {
           for (const [k, v] of Object.entries(idbData.handNotes)) {
@@ -12422,6 +12613,15 @@ window.CHEM_KNOWLEDGE = {
           for (const [k, v] of Object.entries(idbData.stemMarks)) {
             if (!state.stemMarks[k] && Array.isArray(v) && v.length) {
               state.stemMarks[k] = v;
+              backfilled = true;
+            }
+          }
+        }
+        if (idbData.expMarks && Object.keys(idbData.expMarks).length) {
+          if (!state.expMarks) state.expMarks = {};
+          for (const [k, v] of Object.entries(idbData.expMarks)) {
+            if (!state.expMarks[k] && Array.isArray(v) && v.length) {
+              state.expMarks[k] = v;
               backfilled = true;
             }
           }

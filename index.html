@@ -108,6 +108,17 @@ html, body {
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: none;
+  overflow-x: clip;
+}
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding: 2px 0;
+}
+.m-block {
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 body.scroll-locked {
@@ -2480,19 +2491,71 @@ mark.kb-hl.current {
   100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.25) rotate(35deg); }
 }
 
+/* 模拟考报告各章进度行 + 桌面端悬停交互优化 */
+.ch-progress-row.exam-ch-row {
+  grid-template-columns: 220px 1fr 130px;
+}
+.icon-btn:hover,
+.pill-btn:hover,
+.bar-btn:hover,
+.dock-btn:hover,
+.stem-toggle-btn:hover,
+.stem-tool-btn:hover,
+.hn-btn:hover,
+.hn-hud-btn:hover,
+.scratch-tool-btn:hover,
+.scratch-hud-btn:hover {
+  border-color: var(--pine-border);
+}
+.bar-btn.primary:hover { background: var(--pine-hover); border-color: var(--pine-hover); }
+.dock-btn.active:hover { border-color: var(--pine); }
+.stem-toggle-btn.active:hover { border-color: var(--berry); }
+.hn-btn.active:hover,
+.scratch-tool-btn.active:hover { border-color: var(--pine); }
+
+/* 移动端/平板端悬浮化学工具栏收起按钮 */
+.dock-collapse-btn {
+  min-width: 34px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 800;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.16s ease;
+}
+.dock-collapse-btn:active { transform: scale(0.94); }
+
 /* ==========================================================================
-   iPad 竖屏 & 中小屏响应式适配 (< 960px)
+   多设备响应式适配（电脑 / 平板横竖屏 / 手机）
    ========================================================================== */
 .mobile-only { display: none; }
 
+/* 中等宽度笔记本 & 平板横屏 (<= 1220px)：隐藏圣诞徽章避免顶栏溢出 */
+@media (max-width: 1220px) {
+  .xmas-badge { display: none; }
+  .app-header { padding: env(safe-area-inset-top) 12px 0; gap: 8px; }
+  .brand-title { font-size: 15px; }
+  .tab-btn { padding: 6px 11px; font-size: 13.5px; }
+}
+
+/* 平板竖屏 & 窄屏 (< 960px) */
 @media (max-width: 959px) {
   .mobile-only { display: inline-flex; }
-  .xmas-badge { font-size: 11px; padding: 2px 8px; }
   .hide-sm { display: none; }
 
-  .tab-btn { padding: 6px 10px; font-size: 13px; }
+  .header-left, .header-right { gap: 6px; }
+  .icon-btn { min-width: 40px; min-height: 40px; font-size: 16px; }
+  .pill-btn { min-height: 40px; padding: 0 11px; }
+  .brand-logo svg { width: 28px; height: 28px; }
+  .tab-btn { min-height: 38px; padding: 5px 10px; font-size: 13px; gap: 4px; }
 
-  /* 左侧筛选树默认收起为左上角侧滑抽屉 */
+  /* 左侧筛选树默认收起为侧滑抽屉 */
   .study-sidebar {
     position: fixed;
     top: calc(var(--header-h) + env(safe-area-inset-top));
@@ -2508,18 +2571,39 @@ mark.kb-hl.current {
   .study-sidebar.open { transform: translateX(0); }
   .study-sidebar.collapsed { width: 310px; }
 
-  .study-main { padding: 14px 14px 20px; }
+  .study-main { padding: 14px 14px 136px; }
   .question-card { padding: 18px 16px; }
 
-  /* 竖屏右侧工具栏改为贴边紧凑胶囊，抽屉改为底部半屏抽屉 */
+  /* 竖屏右侧工具栏改为底部紧凑胶囊，支持一键收起 */
   .chem-dock {
     top: auto;
-    bottom: calc(var(--bottom-bar-h) + env(safe-area-inset-bottom) + 12px);
+    bottom: calc(var(--bottom-bar-h) + env(safe-area-inset-bottom) + 10px);
     right: 10px;
     transform: none;
     flex-direction: row;
+    align-items: center;
+    gap: 5px;
     padding: 5px;
     border-radius: 16px;
+  }
+  body:not(.view-study) .chem-dock {
+    bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+  .chem-dock.collapsed {
+    padding: 4px;
+    border-radius: 999px;
+  }
+  .chem-dock.collapsed .dock-btn {
+    display: none;
+  }
+  .chem-dock.collapsed .dock-collapse-btn {
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 999px;
+    font-size: 18px;
+    background: var(--pine);
+    border-color: var(--pine);
+    color: #FFF;
   }
   .dock-btn { width: 46px; min-height: 46px; }
   .dock-btn .dock-lbl { font-size: 10px; }
@@ -2534,6 +2618,9 @@ mark.kb-hl.current {
     height: 60vh;
     border-radius: 22px 22px 16px 16px;
   }
+  body:not(.view-study) .tool-drawer {
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
 
   /* 知识库竖屏侧滑目录 */
   .kb-toc-panel {
@@ -2542,31 +2629,210 @@ mark.kb-hl.current {
     left: 0;
     bottom: 0;
     height: auto;
+    width: 300px;
+    max-width: 85vw;
     z-index: 50;
     transform: translateX(-105%);
     transition: transform 0.25s ease;
     box-shadow: var(--shadow-lg);
   }
   .kb-toc-panel.open { transform: translateX(0); }
-  .kb-main { padding: 14px 14px 40px; }
   .kb-article { padding: 18px 16px; }
 
-  /* 模拟考场与看板竖屏（底部留足空间避开悬浮工具条） */
-  .exam-container, .dashboard-container, .kb-main { padding: 14px 14px 110px; }
+  /* 模拟考场、知识库与看板竖屏（底部留足空间避开悬浮工具条） */
+  .exam-container, .dashboard-container, .kb-main { padding: 14px 14px 136px; }
   .exam-running-layout { grid-template-columns: 1fr; }
+  .sheet-card { position: static; }
   .exam-presets { grid-template-columns: 1fr; }
   .kpi-grid { grid-template-columns: repeat(2, 1fr); }
   .ch-progress-row { grid-template-columns: 1fr 90px; }
+  .ch-progress-row.exam-ch-row { grid-template-columns: 1fr auto; }
   .ch-progress-row .prog-track { grid-column: 1 / -1; }
   .wrong-bar-row { grid-template-columns: 130px 1fr 44px; }
 }
 
-@media (max-width: 600px) {
-  .brand-title { font-size: 14px; }
-  .tab-txt { display: none; }
-  .tab-btn { padding: 6px 12px; font-size: 17px; }
-  .bar-btn span:last-child { font-size: 12.5px; }
-  .self-rate-row { grid-template-columns: 1fr; }
+/* 手机竖屏适配 (<= 640px) */
+@media (max-width: 640px) {
+  :root {
+    --header-h: 98px;
+    --bottom-bar-h: 62px;
+  }
+
+  /* 双行紧凑顶栏：第一行标题+工具键，第二行 4 个完整带文字导航标签 */
+  .app-header {
+    flex-wrap: wrap;
+    align-content: center;
+    padding: calc(env(safe-area-inset-top) + 6px) 10px 6px;
+    row-gap: 6px;
+    column-gap: 6px;
+  }
+  .header-left {
+    flex: 1;
+    min-width: 0;
+    gap: 6px;
+  }
+  .brand {
+    min-width: 0;
+    gap: 6px;
+  }
+  .brand-logo svg { width: 26px; height: 26px; }
+  .brand-title {
+    font-size: 14.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .header-right { gap: 5px; }
+  .header-right .icon-btn,
+  .header-right .pill-btn,
+  #btnToggleSidebar {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+  .main-tabs {
+    order: 3;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 3px;
+    padding: 3px;
+    border-radius: 11px;
+  }
+  .tab-btn {
+    min-height: 36px;
+    padding: 4px 2px;
+    font-size: 12px;
+    gap: 3px;
+    justify-content: center;
+    border-radius: 8px;
+  }
+  .tab-ico { font-size: 13px; line-height: 1; }
+  .tab-txt { display: inline; }
+
+  /* 底部 5 键改为图标在上、文字在下的紧凑排布，360px 手机也不拥挤 */
+  .bottom-action-bar {
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    gap: 5px;
+  }
+  .bar-btn {
+    flex-direction: column;
+    gap: 2px;
+    min-height: 48px;
+    padding: 4px 2px;
+    border-radius: 11px;
+    font-size: 11px;
+    line-height: 1.15;
+    max-width: none;
+  }
+  .bar-btn > span:first-child { font-size: 15px; line-height: 1; }
+  #btnNextQ { flex-direction: column-reverse; }
+  #btnNextQ > span:first-child { font-size: 11px; line-height: 1.15; }
+  #btnNextQ > span:last-child { font-size: 15px; line-height: 1; }
+
+  /* 刷题主区与题卡 */
+  .study-main { padding: 10px 10px 136px; }
+  .study-topbar { gap: 6px; margin-bottom: 10px; }
+  .study-status-left, .study-status-right { gap: 5px; }
+  .counter-pill, .mode-pill, .streak-pill { padding: 4px 10px; font-size: 12px; }
+  .save-pill { padding: 4px 9px; font-size: 11.5px; }
+  .pill-btn.sm { min-height: 34px; padding: 0 9px; font-size: 12px; border-radius: 10px; }
+
+  .question-card { padding: 15px 12px 16px; border-radius: 16px; }
+  .card-holly { top: 5px; right: 8px; transform: scale(0.82); transform-origin: top right; }
+  .q-meta { padding: 0 34px 10px 0; margin-bottom: 10px; }
+  .q-badges { gap: 5px; }
+  .badge { font-size: 11.5px; padding: 2px 8px; }
+  .q-stem { font-size: 16px; line-height: 1.75; }
+  .q-stem-stage { margin: 0 -6px 14px; padding: 8px; }
+  .stem-draw-bar { gap: 6px; margin-bottom: 8px; }
+  .stem-toggle-btn { padding: 4px 10px; font-size: 12px; }
+  .stem-tool-btn { padding: 3px 7px; font-size: 11.5px; }
+  .stem-mark-hint { font-size: 11px; }
+
+  .option-btn { min-height: 48px; padding: 10px 12px; font-size: 15px; gap: 10px; border-radius: 12px; }
+  .answer-box { padding: 13px 13px; }
+  .answer-content { font-size: 15px; }
+  .explanation-content { font-size: 14px; }
+  .self-rate-row { grid-template-columns: 1fr; gap: 8px; }
+  .rate-btn { min-height: 44px; font-size: 14px; }
+
+  /* 嵌入式无限手写板（单题笔记 & 模拟考作答） */
+  .hand-note-toolbar { padding: 6px 7px; gap: 4px; }
+  .hn-swatch { width: 24px; height: 24px; }
+  .hn-btn { min-height: 32px; padding: 0 7px; font-size: 11.5px; border-radius: 8px; }
+  .hn-hud { right: 5px; bottom: 5px; gap: 3px; padding: 3px 5px; max-width: calc(100% - 10px); }
+  .hn-hud-btn { min-height: 26px; padding: 0 6px; font-size: 11px; border-radius: 6px; }
+  .hn-hud-zoom { min-width: 38px; }
+  .hn-placeholder { font-size: 12.5px; }
+
+  /* 全屏草稿纸工具条与右下角导航 */
+  .scratch-toolbar {
+    padding: 5px 8px;
+    gap: 5px;
+    max-width: calc(100vw - 12px);
+    border-radius: 14px;
+  }
+  .pen-color { width: 28px; height: 28px; }
+  .scratch-tool-btn, .scratch-close-btn { min-height: 34px; padding: 0 8px; font-size: 12px; border-radius: 8px; }
+  .scratch-hud {
+    right: 8px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    padding: 4px 6px;
+    gap: 4px;
+    max-width: calc(100vw - 16px);
+  }
+  .scratch-hud-btn { min-height: 30px; padding: 0 7px; font-size: 11.5px; }
+  .scratch-hud-zoom { min-width: 40px; }
+
+  /* 悬浮工具条与工具抽屉 */
+  .dock-btn { width: 42px; min-height: 42px; border-radius: 10px; }
+  .dock-btn .dock-ico { font-size: 16px; }
+  .dock-collapse-btn { min-width: 30px; min-height: 42px; }
+  .tool-drawer { left: 6px; right: 6px; height: 64vh; }
+  .tool-tab { min-height: 36px; padding: 4px 5px; font-size: 12px; }
+  .calc-key { min-height: 42px; font-size: 14px; }
+
+  /* 模拟考场、知识库、复习看板 */
+  .exam-container, .dashboard-container, .kb-main { padding: 10px 10px 136px; }
+  .exam-setup-card, .dash-panel, .kb-article { padding: 16px 13px; border-radius: 16px; }
+  .exam-header-bar { padding: 10px 12px; gap: 8px; }
+  .exam-timer { font-size: 17px; }
+  .exam-report-hero { padding: 16px 14px; gap: 12px; }
+  .score-big { font-size: 34px; }
+  .exam-review-item { padding: 14px 12px; }
+  .dash-hero { padding: 18px 16px; }
+  .dash-hero h2 { font-size: 19px; }
+  .weak-cta-btn { width: 100%; min-height: 48px; font-size: 15px; }
+  .kpi-grid { gap: 10px; }
+  .kpi-card { padding: 12px 13px; }
+  .kpi-val { font-size: 23px; }
+  .wrong-bar-row { grid-template-columns: 1fr auto; gap: 6px 10px; }
+  .wrong-bar-row .prog-track { grid-column: 1 / -1; order: 3; }
+  .markdown-body h1 { font-size: 20px; }
+  .markdown-body h2 { font-size: 17px; }
+  .markdown-body h3 { font-size: 15.5px; }
+
+  /* 弹窗与备份设置 */
+  .modal { padding: 10px; }
+  .modal-card { padding: 16px 14px; max-height: 88vh; border-radius: 16px; }
+  .diag-row { flex-wrap: wrap; gap: 4px 8px; }
+}
+
+/* 窄屏手机微调 (<= 520px) */
+@media (max-width: 520px) {
+  .backup-actions { grid-template-columns: 1fr; }
+  .setting-row { flex-wrap: wrap; gap: 8px; }
+  .options-list.judge-grid { gap: 8px; }
+  .judge-grid .option-btn { font-size: 16px; min-height: 50px; }
+}
+
+/* 超小屏手机微调 (<= 360px) */
+@media (max-width: 360px) {
+  .tab-btn { font-size: 11px; gap: 2px; }
+  .brand-title { font-size: 13.5px; }
 }
 
 </style>
@@ -2843,9 +3109,10 @@ mark.kb-hl.current {
     <button class="dock-btn" data-tool="calc" title="迷你科学计算器">
       <span class="dock-ico">🧮</span><span class="dock-lbl">计算</span>
     </button>
-    <button class="dock-btn scratch-accent" data-tool="scratch" title="悬浮手写草稿纸 (支持 Apple Pencil)">
+    <button class="dock-btn scratch-accent" data-tool="scratch" title="无限手写草稿纸（支持拖动、缩放与电容笔/鼠标）">
       <span class="dock-ico">✏️</span><span class="dock-lbl">草稿</span>
     </button>
+    <button id="btnDockCollapse" class="dock-collapse-btn mobile-only" type="button" title="收起化学工具栏" aria-label="收起或展开化学工具栏" aria-expanded="true">▾</button>
   </div>
 
   <!-- 工具抽屉（横屏靠右、竖屏底部半屏） -->
@@ -10276,7 +10543,7 @@ window.CHEM_KNOWLEDGE = {
             const pct = Math.round((cs.right / cs.total) * 100);
             const barCls = pct < 50 ? "low" : pct < 80 ? "mid" : "";
             return `
-              <div class="ch-progress-row" style="grid-template-columns:220px 1fr 130px;">
+              <div class="ch-progress-row exam-ch-row">
                 <div class="ch-prog-name">${cs.chapter}</div>
                 <div class="prog-track"><div class="prog-fill ${barCls}" style="width:${pct}%"></div></div>
                 <div class="ch-prog-stat">${cs.right}/${cs.total} 题 (${pct}%)</div>
@@ -11504,7 +11771,13 @@ window.CHEM_KNOWLEDGE = {
 
   function switchView(viewName, opts = {}) {
     flushPendingInputs();
+    if (ui.handNoteFullscreen || ui.examHandFullscreen) {
+      ui.handNoteFullscreen = false;
+      ui.examHandFullscreen = false;
+      document.body.classList.remove("scroll-locked");
+    }
     ui.view = viewName;
+    document.body.classList.toggle("view-study", viewName === "study");
     closeMobileOverlays();
     document.querySelectorAll(".tab-btn").forEach((b) => {
       const act = b.dataset.view === viewName;
@@ -11734,6 +12007,16 @@ window.CHEM_KNOWLEDGE = {
   document.querySelectorAll(".dock-btn").forEach((b) => {
     b.onclick = () => openToolDrawer(b.dataset.tool);
   });
+  const btnDockCollapse = document.getElementById("btnDockCollapse");
+  if (btnDockCollapse) {
+    btnDockCollapse.onclick = () => {
+      const dock = document.getElementById("chemDock");
+      const collapsed = dock.classList.toggle("collapsed");
+      btnDockCollapse.textContent = collapsed ? "🧰" : "▾";
+      btnDockCollapse.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      btnDockCollapse.title = collapsed ? "展开化学工具栏" : "收起化学工具栏";
+    };
+  }
   document.querySelectorAll(".tool-tab").forEach((t) => {
     t.onclick = () => {
       ui.activeTool = t.dataset.tool;
